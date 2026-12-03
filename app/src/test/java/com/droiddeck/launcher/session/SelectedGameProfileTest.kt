@@ -82,7 +82,7 @@ class SelectedGameProfileTest {
 
         val off = GameEnvironment.withGameNoSteam(environment, game.profileKey, false)
         assertFalse(resolve(environment = off)!!.startWithoutSteam)
-        assertEquals(emptyMap<String, Map<String, String?>>(), off.games)
+        assertEquals(mapOf(game.profileKey to mapOf(GameEnvironment.NO_STEAM to "0")), off.games)
     }
 
     @Test fun unknownSelectedAppIsIgnored() {

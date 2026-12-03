@@ -976,10 +976,14 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     }
 }
 
-internal class GameSettingsState(private val appContext: android.content.Context, val scope: String) {
+internal class GameSettingsState(
+    private val appContext: android.content.Context,
+    val scope: String,
+    private val defaultNoSteam: Boolean = false,
+) {
     var config by mutableStateOf(runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull())
     var saving by mutableStateOf(false)
-    val noSteam: Boolean get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameNoSteam(it, scope) } == true
+    val noSteam: Boolean get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameNoSteam(it, scope, defaultNoSteam) } == true
 
     fun save(change: (android.content.Context) -> com.droiddeck.launcher.core.GameEnvironment.Config?) {
         if (saving) return
@@ -997,14 +1001,14 @@ internal class GameSettingsState(private val appContext: android.content.Context
 }
 
 @Composable
-internal fun rememberGameSettings(scope: String): GameSettingsState {
+internal fun rememberGameSettings(scope: String, defaultNoSteam: Boolean = false): GameSettingsState {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    return remember(scope) { GameSettingsState(appContext, scope) }
+    return remember(scope, defaultNoSteam) { GameSettingsState(appContext, scope, defaultNoSteam) }
 }
 
 @Composable
 private fun GameSettingsCard(host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame, scope: String) {
-    val state = rememberGameSettings(scope)
+    val state = rememberGameSettings(scope, com.droiddeck.launcher.session.NoSteamLaunch.defaultsToDirect(game))
     SettingCard(stringResource(R.string.game_settings_card), stringResource(if (state.noSteam) R.string.game_steam_without else R.string.game_steam_with), "card:$GAME_SETTINGS_MENU", Modifier.fillMaxSize()) {
         host.open = if (host.open == GAME_SETTINGS_MENU) null else GAME_SETTINGS_MENU
     }

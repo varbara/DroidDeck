@@ -169,6 +169,12 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("animations", on).apply()
     }
 
+    fun phantomGateBypassed(context: Context): Boolean = prefs(context).getBoolean("phantomGateBypassed", false)
+
+    fun setPhantomGateBypassed(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("phantomGateBypassed", on).apply()
+    }
+
     private fun savedDualScreenMode(context: Context, key: String): String? =
         prefs(context).getString(key, null)?.takeIf { it in com.droiddeck.launcher.input.DualScreen.modes }
 

@@ -18,6 +18,7 @@ data class SelectedGameProfile(
     val environmentOverrides: Int,
     val windowsComponentNames: List<String>,
     val startWithoutSteam: Boolean = false,
+    val startWithoutSteamInherited: Boolean = true,
     val frameGen: FrameGen.Mode = FrameGen.Mode.OFF,
     val frameGenInherited: Boolean = true,
 ) {
@@ -27,7 +28,7 @@ data class SelectedGameProfile(
             components.values.any { !it.inherited } ||
             environmentOverrides > 0 ||
             windowsComponentNames.isNotEmpty() ||
-            startWithoutSteam ||
+            !startWithoutSteamInherited ||
             !frameGenInherited
 
     companion object {
@@ -60,6 +61,7 @@ data class SelectedGameProfile(
             }
             val otherEnvironment = environment.games[game.profileKey].orEmpty().keys - FexPreset.environmentKeys -
                 GameEnvironment.NO_STEAM - GameEnvironment.GAME_RESOLUTION
+            val startWithoutSteamSet = environment.games[game.profileKey]?.containsKey(GameEnvironment.NO_STEAM) == true
             return SelectedGameProfile(
                 appId = selectedAppId,
                 name = game.name,
@@ -73,7 +75,8 @@ data class SelectedGameProfile(
                 componentFiles = gameComponents,
                 environmentOverrides = otherEnvironment.size,
                 windowsComponentNames = gameWindowsComponents.map(WinComponentNames::of),
-                startWithoutSteam = GameEnvironment.gameNoSteam(environment, game.profileKey),
+                startWithoutSteam = GameEnvironment.gameNoSteam(environment, game.profileKey, NoSteamLaunch.defaultsToDirect(game)),
+                startWithoutSteamInherited = !startWithoutSteamSet,
                 frameGen = frameGenMode,
                 frameGenInherited = frameGenInherited,
             )

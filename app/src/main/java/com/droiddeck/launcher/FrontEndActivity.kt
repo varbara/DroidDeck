@@ -199,6 +199,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var phantomWarning by mutableStateOf<String?>(null)
     private var phantomProcessStatus by mutableStateOf(PhantomProcessStatus.NOT_APPLICABLE)
     private var showPhantomGate by mutableStateOf(false)
+    private var phantomGateBypassed by mutableStateOf(false)
     private var directAudio by mutableStateOf(false)
     private var picturePosition by mutableStateOf("center")
     private var integerScaling by mutableStateOf(false)
@@ -1342,6 +1343,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        phantomGateBypassed = SessionPrefs.phantomGateBypassed(this)
         drivers.restartBlocked = ::runtimeChangesBlocked
         drivers.loadTpUbwcMode()
         val handoff = if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_RESTARTED, false)) LauncherHandoff.take() else null
@@ -1945,6 +1947,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             android.widget.Toast.makeText(this, R.string.main_adb_copied, android.widget.Toast.LENGTH_SHORT).show()
                         },
                         onDismissPhantomGate = { queuedLaunch.clear(); showPhantomGate = false },
+                        onSkipPhantomGate = {
+                            phantomGateBypassed = true
+                            SessionPrefs.setPhantomGateBypassed(this, true)
+                            showPhantomGate = false
+                            queuedLaunchRunner.poke()
+                        },
                         onShowPhantomGate = {
                             refreshPhantomStatus()
                             showPhantomGate = true
@@ -3640,7 +3648,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             return false
         }
         refreshPhantomStatus()
-        if (steamSession && PhantomProcessLimit.blocksSteam(phantomProcessStatus)) {
+        if (steamSession && !phantomGateBypassed && PhantomProcessLimit.blocksSteam(phantomProcessStatus)) {
             if (queueIfBlocked) queuedLaunch.queue(intent, System.currentTimeMillis())
             showPhantomGate = true
             return false
@@ -3693,7 +3701,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private val queuedLaunchRunner = com.droiddeck.launcher.session.QueuedLaunchRunner(
         queue = queuedLaunch,
         now = System::currentTimeMillis,
-        blocked = { PhantomProcessLimit.blocksSteam(phantomProcessStatus) },
+        blocked = { !phantomGateBypassed && PhantomProcessLimit.blocksSteam(phantomProcessStatus) },
         busy = ::steamStartBusy,
         schedule = { delay, task -> if (delay <= 0L) ui.post(task) else ui.postDelayed(task, delay) },
         unschedule = ui::removeCallbacks,

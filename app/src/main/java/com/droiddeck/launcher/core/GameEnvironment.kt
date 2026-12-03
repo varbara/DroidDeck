@@ -42,12 +42,15 @@ object GameEnvironment {
 
     const val NO_STEAM = "DROIDDECK_NO_STEAM"
 
-    fun gameNoSteam(config: Config, scope: String): Boolean =
-        scope.isNotEmpty() && config.games[scope]?.get(NO_STEAM)?.lowercase() in setOf("1", "on", "true", "yes")
+    fun gameNoSteam(config: Config, scope: String, default: Boolean = false): Boolean {
+        if (scope.isEmpty()) return false
+        val value = config.games[scope]?.get(NO_STEAM) ?: return default
+        return value.lowercase() in setOf("1", "on", "true", "yes")
+    }
 
     fun withGameNoSteam(config: Config, scope: String, on: Boolean): Config {
         require(scope.isNotEmpty() && validScope(scope))
-        return withScopeValue(config, scope, NO_STEAM, if (on) "1" else null)
+        return withScopeValue(config, scope, NO_STEAM, if (on) "1" else "0")
     }
 
     const val GAME_RESOLUTION = "DROIDDECK_GAME_RESOLUTION"
