@@ -487,6 +487,11 @@
     <string name="libraries_access_title">Find libraries on internal storage</string>
     <string name="libraries_access_hint">Allow all files access so DroidDeck can see Steam libraries other apps keep on internal storage</string>
     <string name="libraries_access_allow">Allow</string>
+    <string name="all_files_access_title">Allow all files access</string>
+    <string name="all_files_access_picker_body">Android hides .exe files and game folders until All files access is enabled for DroidDeck.</string>
+    <string name="all_files_access_desktop_body">Desktop mode needs All files access to see .exe files and game folders on internal storage.</string>
+    <string name="all_files_access_continue">Continue anyway</string>
+    <string name="all_files_access_banner">Allow all files access to see .exe files</string>
     <string name="libraries_used_inner">Added %1$s, the Steam library inside the folder you chose</string>
     <string name="mode_storage_note">Games that stream assets from SD or shared storage may stutter.</string>
     <string name="mode_storage_diagnostics">Storage diagnostics</string>

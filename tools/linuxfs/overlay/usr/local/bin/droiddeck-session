@@ -613,9 +613,9 @@ if [ -z "${DD_INSIDE:-}" ]; then
   # Through the Mali bridge, Steam's UI flickered while gamescope handed its layers to the phone's
   # compositor as separate planes, for a reason not yet found; one composited image does not
   # (Mali-G76 MC4: 145 footer flips in 6 s at rest, 0 composited).
-  if [ "$mode" = steam ] && [ "${DD_VKBRIDGE:-0}" = 1 ] && [ -z "${gamescope_composite_force:-}" ]; then
+  if { [ "$mode" = steam ] || [ "$mode" = run ]; } && [ "${DD_VKBRIDGE:-0}" = 1 ] && [ -z "${gamescope_composite_force:-}" ]; then
     export gamescope_composite_force=1
-    echo "== gamescope: composites every frame (Mali bridge: the Steam UI flickers on separate planes)"
+    echo "== gamescope: composites every frame (Mali bridge: prevents blank/flickering frames on separate planes)"
   fi
   args=(--backend "$backend" --expose-wayland -f -W "$width" -H "$height" -w "$nested" -h "$nested_h")
   if [ "${game_size:-0}" != 1 ] && { [ "$nested" != "$width" ] || [ "$nested_h" != "$height" ]; }; then
@@ -1252,17 +1252,16 @@ case $mode in
         "${DD_X64_HOME:-$HOME/.droiddeck-x64}/.local/share/Steam" &&
         echo "$DD_SHADER_PRECACHE" > "$HOME/.dd-shader-precache-applied" || true
     fi
-    if [ "$steam_x64" = 0 ] && [ ! -f "$steam_root/steamapps/appmanifest_4427310.acf" ] &&
+    if [ "$steam_x64" = 0 ] && ! steam-compatibility "$steam_root" --valve-proton-installed &&
       ! steam-compatibility "$steam_root" --valve-proton-needed; then
       step "leaving Valve's ARM64 Proton until a title needs it"
-    elif [ "$steam_x64" = 0 ] && [ ! -f "$steam_root/steamapps/appmanifest_4427310.acf" ]; then
+    elif [ "$steam_x64" = 0 ] && ! steam-compatibility "$steam_root" --valve-proton-installed; then
       step "asking the client to fetch the ARM64 Proton"
       set -- "$@" steam://install/4427310
       (
-        _dd_acf="$steam_root/steamapps/appmanifest_4427310.acf"
         for _ in $(seq 1 360); do
           sleep 10
-          if grep -q '"StateFlags"[[:space:]]*"4"' "$_dd_acf" 2>/dev/null; then
+          if steam-compatibility "$steam_root" --valve-proton-installed; then
             sleep 10
             steam-compatibility "$steam_root" >/dev/null 2>&1 || true
             step "compatibility layer installed: restarting the Steam client once"
@@ -1274,14 +1273,13 @@ case $mode in
       ) &
       if ! grep -q '"RememberPassword"[[:space:]]*"1"' "$steam_root/config/loginusers.vdf" 2>/dev/null; then
         (
-          _dd_acf="$steam_root/steamapps/appmanifest_4427310.acf"
           _dd_conn="$steam_root/logs/connection_log.txt"
           _dd_cons="$steam_root/logs/console_log.txt"
           _dd_from=$(stat -c %s "$_dd_conn" 2>/dev/null || echo 0)
           _dd_cfrom=$(stat -c %s "$_dd_cons" 2>/dev/null || echo 0)
           for _ in $(seq 1 180); do
             sleep 10
-            [ -f "$_dd_acf" ] && exit 0
+            steam-compatibility "$steam_root" --valve-proton-installed && exit 0
             if tail -c +$((_dd_from + 1)) "$_dd_conn" 2>/dev/null | grep -q "RecvMsgClientLogOnResponse() : processing complete"; then
               for _ in $(seq 1 45); do
                 tail -c +$((_dd_cfrom + 1)) "$_dd_cons" 2>/dev/null | grep -q "Waiting for compat in post-logon took" && break
@@ -1289,7 +1287,7 @@ case $mode in
               done
               for _dd_try in 1 2 3; do
                 sleep 10
-                [ -f "$_dd_acf" ] && exit 0
+                steam-compatibility "$steam_root" --valve-proton-installed && exit 0
                 step "signed in: asking the client again for the ARM64 Proton (try $_dd_try of 3)"
                 "${steam_client[@]}" steam://install/4427310 >/dev/null 2>&1 || true
                 sleep 50
@@ -1452,9 +1450,21 @@ case $mode in
           printf '%s\n' "$_dd_uninstall" > "$DD_LAUNCH_DIR/steam-uninstall.tmp" && mv -f "$DD_LAUNCH_DIR/steam-uninstall.tmp" "$DD_LAUNCH_DIR/steam-uninstall"
         ) &
       fi
+      _dd_silent_launch=0
       if [ -n "$_dd_held" ]; then
-        set -- "${_dd_rest[@]}"
-        steam_hold_launch "$_dd_held" &
+        if [ "${DD_STEAM_SILENT_LAUNCH:-1}" != 0 ] && [ -z "${DD_STEAM_UI:-}" ] &&
+           grep -q '"RememberPassword"[[:space:]]*"1"' "$steam_root/config/loginusers.vdf" 2>/dev/null; then
+          _dd_silent_launch=1
+          if [ "$_dd_held" -lt 2147483648 ] 2>/dev/null; then
+            set -- "${_dd_rest[@]}" -applaunch "$_dd_held"
+          else
+            set -- "${_dd_rest[@]}" "steam://rungameid/$_dd_held"
+          fi
+          echo "== steam: silent fast-launch for $_dd_held (skipping -gamepadui and hold-launch wait)"
+        else
+          set -- "${_dd_rest[@]}"
+          steam_hold_launch "$_dd_held" &
+        fi
       fi
     fi
     if [ -s "$HOME/.dd-autolaunch" ]; then
@@ -1592,6 +1602,10 @@ case $mode in
     # none); only the system-PowerVR path (DD_STEAM_GL_PRESENT=1) changes them.
     _dd_cef=(-cef-force-gpu "${dd_steam_presentation[@]}" -cef-use-gl=angle "-cef-use-angle=${dd_steam_angle:-vulkan}")
     [ "${steam_cef_gpu:-1}" = 1 ] || _dd_cef=(-cef-disable-gpu)
+    if [ "${_dd_silent_launch:-0}" = 1 ]; then
+      _dd_ui=(-silent -nobigpicture)
+      _dd_cef=(-cef-disable-gpu)
+    fi
     if [ "${DD_DESKTOP:-}" = 1 ] && [ "${DD_STEAM_UI:-}" = desktop ]; then
       _dd_cef=(-cef-disable-gpu)
       _dd_ui=(-nobigpicture)
@@ -1622,7 +1636,7 @@ case $mode in
       echo "== steam: web helper process layout: $DD_WEBHELPER_ARGS (Mali bridge)"
     fi
     if [ "${DD_STEAM_UI:-}" != desktop ]; then
-      if [ "$steam_x64" = 0 ] || [ "${DD_X64_DECK:-1}" != 0 ]; then
+      if [ "${_dd_silent_launch:-0}" != 1 ] && { [ "$steam_x64" = 0 ] || [ "${DD_X64_DECK:-1}" != 0 ]; }; then
         _dd_ui+=(-steamdeck -steamos3)
         export STEAM_GAMESCOPE_NIS_SUPPORTED=1
         export STEAM_GAMESCOPE_FANCY_SCALING_SUPPORT=1

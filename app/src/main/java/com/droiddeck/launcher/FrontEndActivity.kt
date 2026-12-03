@@ -138,6 +138,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var switchDeadline = 0L
     private var showResetSettings by mutableStateOf(false)
     private var lowSpace by mutableStateOf<Long?>(null)
+    private var desktopFilesAccessDialog by mutableStateOf(false)
+    private var pendingDesktopAfterAccess = false
     private var showNonAdreno by mutableStateOf<LinuxRuntimeInstaller.Release?>(null)
     private var glThread by mutableStateOf(true)
     private var noGlError by mutableStateOf(true)
@@ -1603,8 +1605,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             android.widget.Toast.makeText(this, R.string.game_link_copied, android.widget.Toast.LENGTH_SHORT).show()
                         },
                         onDesktop = {
-                            startSession(Intent(this, SessionActivity::class.java)
-                                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+                            if (com.droiddeck.launcher.files.AllFilesAccess.missing()) {
+                                desktopFilesAccessDialog = true
+                            } else {
+                                startSession(Intent(this, SessionActivity::class.java)
+                                    .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+                            }
                         },
                         onEmulator = { e -> launchProgram(e.program) },
                         onUserApp = { app ->
@@ -2009,6 +2015,25 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     onConfirm = { showRemove = false; removeRuntime() },
                     onDismiss = { showRemove = false },
                 )
+                if (desktopFilesAccessDialog) com.droiddeck.launcher.files.OutlinedAlertDialog(
+                    onDismissRequest = { desktopFilesAccessDialog = false },
+                    title = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.all_files_access_title)) },
+                    text = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.all_files_access_desktop_body)) },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            desktopFilesAccessDialog = false
+                            pendingDesktopAfterAccess = true
+                            com.droiddeck.launcher.files.AllFilesAccess.open(this)
+                        }) { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.upd_open_settings)) }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            desktopFilesAccessDialog = false
+                            startSession(Intent(this, SessionActivity::class.java)
+                                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+                        }) { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.all_files_access_continue)) }
+                    },
+                )
                 lowSpace?.let { free ->
                     com.droiddeck.launcher.ui.LowSpaceDialog(
                         free,
@@ -2402,6 +2427,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             returning = ReturningFlood(c, com.droiddeck.launcher.ui.LaunchOrigin.takeReturn())
         }
         refreshPhantomStatus()
+        allFilesAccessMissing = com.droiddeck.launcher.files.AllFilesAccess.missing()
+        if (pendingDesktopAfterAccess) {
+            pendingDesktopAfterAccess = false
+            if (!allFilesAccessMissing) {
+                startSession(Intent(this, SessionActivity::class.java)
+                    .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+            }
+        }
         syncLossless()
         updates.onResume()
         drivers.checkOnOpen()
