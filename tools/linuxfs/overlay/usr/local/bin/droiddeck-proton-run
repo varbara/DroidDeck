@@ -5,12 +5,9 @@ import re
 import runpy
 import shlex
 import shutil
-import signal
 import struct
 import subprocess
 import sys
-import tempfile
-import urllib.request
 import zlib
 
 HOME = os.environ.get("HOME") or "/root"
@@ -18,7 +15,6 @@ STEAM_ROOT = os.path.join(HOME, ".local", "share", "Steam")
 BIN_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HOME, ".local", "share", "droiddeck-compat", "state.json")
 GBE_DIR = os.path.join(HOME, ".local", "share", "droiddeck-emu", "gbe")
-GBE_RELEASE_API = "https://api.github.com/repos/Detanup01/gbe_fork/releases/latest"
 GBE_DLLS = ("steam_api.dll", "steam_api64.dll")
 EXTRA_LIBRARIES = ("/mnt/droiddeck", "/mnt/droiddeck-sd")
 SYSTEM_TOOLS = ("/usr/share/steam/compatibilitytools.d", "/usr/local/share/steam/compatibilitytools.d")
@@ -480,139 +476,126 @@ def find_steam_api_dlls(roots, max_depth=5):
     return found
 
 
-def pick_extracted_dll(extract_root, dll_name):
-    matches = []
-    for dirpath, _, filenames in os.walk(extract_root):
-        for name in filenames:
-            if name.lower() == dll_name:
-                full = os.path.join(dirpath, name)
-                rel = os.path.relpath(full, extract_root).replace(os.sep, "/").lower()
-                # Prefer regular release builds over experimental/debug
-                score = (
-                    0 if "/regular/" in ("/" + rel) else 1,
-                    0 if "/release/" in ("/" + rel) else 1,
-                    1 if "experimental" in rel or "debug" in rel else 0,
-                    len(rel),
-                )
-                matches.append((score, full))
-    return min(matches, key=lambda item: item[0])[1] if matches else None
-
-
-def ensure_gbe():
-    cached = {name: os.path.join(GBE_DIR, name) for name in GBE_DLLS}
-    if all(os.path.isfile(p) for p in cached.values()):
-        return cached
-    extractor = shutil.which("7z") or shutil.which("7zz") or shutil.which("bsdtar")
-    if not extractor:
-        say("steam-emu: no 7z/bsdtar available to unpack Goldberg emulator")
-        return None
-    try:
-        say("steam-emu: fetching Goldberg Steam Emulator (gbe_fork) once...")
-        req = urllib.request.Request(GBE_RELEASE_API, headers={"User-Agent": "droiddeck-proton-run"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            release = json.load(resp)
-        assets = release.get("assets", ())
-        chosen = None
-        for pattern in (r"^emu-win-release-vs22\.7z$", r"^emu-win-release.*\.7z$"):
-            for asset in assets:
-                if re.search(pattern, asset.get("name", ""), re.I):
-                    chosen = asset
-                    break
-            if chosen:
-                break
-        if not chosen or not chosen.get("browser_download_url"):
-            say("steam-emu: no Windows release archive found in gbe_fork")
-            return None
-        os.makedirs(GBE_DIR, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="dd-gbe-") as tmp:
-            archive = os.path.join(tmp, chosen["name"])
-            dl = urllib.request.Request(chosen["browser_download_url"], headers={"User-Agent": "droiddeck-proton-run"})
-            with urllib.request.urlopen(dl, timeout=60) as src, open(archive, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-            out_dir = os.path.join(tmp, "out")
-            os.makedirs(out_dir, exist_ok=True)
-            if os.path.basename(extractor) == "bsdtar":
-                cmd = [extractor, "-xf", archive, "-C", out_dir]
+def restore_stale_gbe_backups(roots, max_depth=5):
+    backups = {dll + ".dd-orig" for dll in GBE_DLLS}
+    seen = set()
+    for base in roots:
+        if not base or not os.path.isdir(base):
+            continue
+        base_real = os.path.realpath(base)
+        if base_real in seen:
+            continue
+        seen.add(base_real)
+        base_depth = base_real.rstrip(os.sep).count(os.sep)
+        for dirpath, dirnames, filenames in os.walk(base_real):
+            depth = dirpath.rstrip(os.sep).count(os.sep) - base_depth
+            if depth >= max_depth:
+                dirnames[:] = []
             else:
-                cmd = [extractor, "x", "-y", "-o" + out_dir, archive]
-            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            for dll_name in GBE_DLLS:
-                src_dll = pick_extracted_dll(out_dir, dll_name)
-                if not src_dll:
-                    say("steam-emu: %s missing from gbe_fork archive" % dll_name)
-                    return None
-                tmp_dst = cached[dll_name] + ".tmp"
-                shutil.copy2(src_dll, tmp_dst)
-                os.replace(tmp_dst, cached[dll_name])
-        say("steam-emu: cached Goldberg DLLs in %s" % GBE_DIR)
-        return cached
-    except Exception as exc:
-        say("steam-emu: setup skipped (%s)" % exc)
+                dirnames[:] = [d for d in dirnames if d.lower() not in ("compatdata", "pfx", ".git")]
+            for name in filenames:
+                if name.lower() not in backups:
+                    continue
+                backup = os.path.join(dirpath, name)
+                try:
+                    os.replace(backup, backup[:-len(".dd-orig")])
+                except OSError as exc:
+                    say("steam-emu: could not restore %s (%s)" % (backup, exc))
+
+
+def pe_is_64bit(program):
+    try:
+        with open(program, "rb") as f:
+            if f.read(2) != b"MZ":
+                return None
+            f.seek(0x3C)
+            offset = struct.unpack("<I", f.read(4))[0]
+            f.seek(offset)
+            if f.read(4) != b"PE\0\0":
+                return None
+            machine = struct.unpack("<H", f.read(2))[0]
+    except (OSError, struct.error):
         return None
+    if machine == 0x8664:
+        return True
+    if machine == 0x014c:
+        return False
+    return None
 
 
-def apply_gbe_shim(target, program):
-    if os.environ.get("DD_STEAM_EMU", "1") == "0":
-        return []
+def resolve_emu_appid(target, program):
+    if int(target.appid) < STEAM_APP_LIMIT:
+        return target.appid
+    for folder in (os.path.dirname(program), target.start):
+        text = read_text(os.path.join(folder, "steam_appid.txt"))
+        value = text.strip() if text else ""
+        if value.isdigit() and int(value) > 0:
+            return value
+    return "480"
+
+
+def gbe_root():
+    required = ("steamclient.dll", "steamclient64.dll",
+                "steamclient_loader_x86.exe", "steamclient_loader_x64.exe")
+    for folder in (os.environ.get("DD_GBE_DIR"), "/usr/local/lib/droiddeck-emu/gbe", GBE_DIR):
+        if folder and all(os.path.isfile(os.path.join(folder, name)) for name in required):
+            return folder
+    return None
+
+
+def prepare_cold_client(target, program, args, env):
+    if os.environ.get("DD_STEAM_EMU", "1") == "0" or program.lower().endswith(".msi"):
+        return None
     dlls = find_steam_api_dlls({target.install, os.path.dirname(program)})
     if not dlls:
-        return []
-    gbe = ensure_gbe()
-    if not gbe:
-        return []
-    swapped = []
-    steam_appid = target.appid if int(target.appid) < STEAM_APP_LIMIT else None
-    for full, low in dlls:
-        backup = full + ".dd-orig"
-        try:
-            if not os.path.exists(backup):
-                shutil.copy2(full, backup)
-            shutil.copy2(gbe[low], full)
-            swapped.append((full, backup))
-            if steam_appid:
-                appid_txt = os.path.join(os.path.dirname(full), "steam_appid.txt")
-                if not os.path.exists(appid_txt):
-                    try:
-                        with open(appid_txt, "w", encoding="utf-8") as f:
-                            f.write("%s\n" % steam_appid)
-                    except OSError:
-                        pass
-        except OSError as exc:
-            say("steam-emu: could not shim %s (%s)" % (full, exc))
-    if swapped:
-        say("steam-emu: active for %d DLL(s) (original files backed up and restored on exit)" % len(swapped))
-    return swapped
-
-
-def restore_gbe_shim(swapped):
-    for full, backup in swapped:
-        if os.path.exists(backup):
-            try:
-                os.replace(backup, full)
-            except OSError:
-                try:
-                    shutil.copy2(backup, full)
-                    os.unlink(backup)
-                except OSError:
-                    pass
-
-
-def run_with_restore(argv, env, swapped):
-    proc = subprocess.Popen(argv, env=env)
-    def forward(signum, _frame):
-        try:
-            proc.send_signal(signum)
-        except OSError:
-            pass
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        try:
-            signal.signal(sig, forward)
-        except (OSError, ValueError):
-            pass
+        return None
+    gbe = gbe_root()
+    if gbe is None:
+        say("steam-emu: no ColdClientLoader runtime found")
+        return None
+    is64 = pe_is_64bit(program)
+    if is64 is None:
+        is64 = any(low == "steam_api64.dll" for _, low in dlls)
+    loader_name = "steamclient_loader_x64.exe" if is64 else "steamclient_loader_x86.exe"
+    loader_dir = os.path.join(target.compatdata, "dd-gbe")
+    loader_exe = os.path.join(loader_dir, loader_name)
+    source_loader = os.path.join(gbe, loader_name)
     try:
-        return proc.wait()
-    finally:
-        restore_gbe_shim(swapped)
+        os.makedirs(loader_dir, exist_ok=True)
+        if not os.path.isfile(loader_exe) or os.path.getsize(loader_exe) != os.path.getsize(source_loader):
+            shutil.copy2(source_loader, loader_exe)
+    except OSError as exc:
+        say("steam-emu: could not prepare ColdClientLoader (%s)" % exc)
+        return None
+    appid = resolve_emu_appid(target, program)
+    extra_dlls = os.path.join(gbe, "extra_dlls")
+    lines = [
+        "[SteamClient]",
+        "Exe=%s" % windows_path(program, target.compatdata),
+        "ExeRunDir=%s" % windows_path(target.start, target.compatdata),
+        "ExeCommandLine=%s" % subprocess.list2cmdline(args),
+        "AppId=%s" % appid,
+        "SteamClientDll=%s" % windows_path(os.path.join(gbe, "steamclient.dll"), target.compatdata),
+        "SteamClient64Dll=%s" % windows_path(os.path.join(gbe, "steamclient64.dll"), target.compatdata),
+        "[Injection]",
+        "ForceInjectSteamClient=0",
+        "ForceInjectGameOverlayRenderer=0",
+        "DllsToInjectFolder=%s" % (windows_path(extra_dlls, target.compatdata) if os.path.isdir(extra_dlls) else ""),
+        "IgnoreInjectionError=1",
+        "IgnoreLoaderArchDifference=1",
+        "[Persistence]",
+        "Mode=0",
+    ]
+    try:
+        with open(os.path.join(loader_dir, "ColdClientLoader.ini"), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    except OSError as exc:
+        say("steam-emu: could not write ColdClientLoader.ini (%s)" % exc)
+        return None
+    env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"
+    if int(target.appid) >= STEAM_APP_LIMIT and (not env.get("SteamAppId") or env.get("SteamAppId") == "0"):
+        env["SteamAppId"] = appid
+    return loader_exe
 
 
 def main(argv):
@@ -699,20 +682,12 @@ def main(argv):
         os.chdir(target.start)
     except OSError:
         os.chdir(os.path.dirname(program))
-    if int(target.appid) < STEAM_APP_LIMIT:
-        appid_file = os.path.join(os.getcwd(), "steam_appid.txt")
-        if not os.path.exists(appid_file):
-            try:
-                with open(appid_file, "w", encoding="utf-8") as f:
-                    f.write("%s\n" % target.appid)
-            except OSError:
-                pass
     entry = os.path.join(folder, command)
-    cmd = [entry, verb] + arguments(program, args, desktop, target.compatdata)
-    swapped = apply_gbe_shim(target, program)
-    if swapped:
-        return run_with_restore(cmd, env, swapped)
-    os.execve(entry, cmd, env)
+    restore_stale_gbe_backups({target.install, os.path.dirname(program)})
+    loader_exe = prepare_cold_client(target, program, args, env)
+    if loader_exe:
+        os.execve(entry, [entry, verb] + arguments(loader_exe, [], desktop, target.compatdata), env)
+    os.execve(entry, [entry, verb] + arguments(program, args, desktop, target.compatdata), env)
 
 
 if __name__ == "__main__":

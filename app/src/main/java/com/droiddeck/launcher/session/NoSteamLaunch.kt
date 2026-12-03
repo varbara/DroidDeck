@@ -20,9 +20,8 @@ object NoSteamLaunch {
         else -> null
     }?.takeIf { it.isNotEmpty() && GameEnvironment.validScope(it) }
 
-    /** Installed Steam titles launch directly unless the game's setting explicitly says otherwise. */
-    fun defaultsToDirect(game: Library.SteamGame): Boolean =
-        game.appId > 0 && Library.fromSteamClient(game)
+    /** Installed Steam titles launch through Steam unless the game has Start without Steam enabled. */
+    fun defaultsToDirect(game: Library.SteamGame): Boolean = false
 
     fun enabled(config: GameEnvironment.Config, game: Library.SteamGame): Boolean =
         scope(game)?.let { GameEnvironment.gameNoSteam(config, it, defaultsToDirect(game)) } == true

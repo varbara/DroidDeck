@@ -37,7 +37,7 @@ class NoSteamLaunchTest {
 
     @Test fun theSettingIsRememberedPerGame() {
         assertFalse(NoSteamLaunch.enabled(context, shortcut))
-        assertTrue(NoSteamLaunch.enabled(context, steamGame))
+        assertFalse(NoSteamLaunch.enabled(context, steamGame))
         GameEnvironmentStore.setGameNoSteam(context, "2733369024", true)
         assertTrue(NoSteamLaunch.enabled(context, shortcut))
         assertTrue(NoSteamLaunch.enabled(context, 2733369024L))
@@ -49,9 +49,9 @@ class NoSteamLaunchTest {
         assertTrue(GameEnvironment.gameNoSteam(GameEnvironmentStore.read(context), EpicClient.shortcutAppId.toString()))
     }
 
-    @Test fun installedSteamGamesDefaultToDirectUnlessTurnedOff() {
+    @Test fun installedSteamGamesDefaultToSteamUnlessTurnedOn() {
         val scope = NoSteamLaunch.scope(steamGame)!!
-        assertTrue(NoSteamLaunch.enabled(context, steamGame))
+        assertFalse(NoSteamLaunch.enabled(context, steamGame))
         GameEnvironmentStore.setGameNoSteam(context, scope, false)
         val off = GameEnvironmentStore.read(context)
         assertEquals("0", off.games[scope]?.get(GameEnvironment.NO_STEAM))

@@ -89,4 +89,17 @@ install -Dm644 tools/linuxfs/desktop/droiddeck-gpu "$D/usr/local/bin/droiddeck-g
 install -Dm644 tools/linuxfs/desktop/droiddeck-desktop-gpu "$D/usr/local/bin/droiddeck-desktop-gpu"
 install -Dm644 tools/linuxfs/desktop/kwin_wayland_wrapper "$D/usr/local/bin/kwin_wayland_wrapper"
 install -Dm644 tools/linuxfs/desktop/firefox-droiddeck.js "$D/usr/lib/firefox/defaults/pref/droiddeck.js"
+GBE_TAG=release-2026_09_27
+GBE_SHA256=300186c34f49a9ea75b33ce2af299267cc1dad0225cf45e81a229578d4e11c85
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o gbe.7z \
+  "https://github.com/Detanup01/gbe_fork/releases/download/${GBE_TAG}/emu-win-release-vs22.7z"
+echo "${GBE_SHA256}  gbe.7z" | sha256sum -c -
+mkdir -p gbe-tmp
+7z x -y -ogbe-tmp gbe.7z >/dev/null
+for f in steamclient.dll steamclient64.dll steamclient_loader_x86.exe steamclient_loader_x64.exe \
+         GameOverlayRenderer.dll GameOverlayRenderer64.dll \
+         extra_dlls/steamclient_extra_x86.dll extra_dlls/steamclient_extra_x64.dll; do
+  install -Dm644 "gbe-tmp/release/steamclient_experimental/$f" "$D/usr/local/lib/droiddeck-emu/gbe/$f"
+done
+rm -rf gbe.7z gbe-tmp
 ls -lR "$D"

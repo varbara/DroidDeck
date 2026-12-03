@@ -32,7 +32,8 @@
       "libc6-dev-arm64-cross",
       "g++-aarch64-linux-gnu",
       "libvulkan1",
-      "mesa-vulkan-drivers"
+      "mesa-vulkan-drivers",
+      "7zip"
     ]
   },
   "esync": {

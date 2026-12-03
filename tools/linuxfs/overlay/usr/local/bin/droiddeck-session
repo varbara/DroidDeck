@@ -1450,21 +1450,9 @@ case $mode in
           printf '%s\n' "$_dd_uninstall" > "$DD_LAUNCH_DIR/steam-uninstall.tmp" && mv -f "$DD_LAUNCH_DIR/steam-uninstall.tmp" "$DD_LAUNCH_DIR/steam-uninstall"
         ) &
       fi
-      _dd_silent_launch=0
       if [ -n "$_dd_held" ]; then
-        if [ "${DD_STEAM_SILENT_LAUNCH:-1}" != 0 ] && [ -z "${DD_STEAM_UI:-}" ] &&
-           grep -q '"RememberPassword"[[:space:]]*"1"' "$steam_root/config/loginusers.vdf" 2>/dev/null; then
-          _dd_silent_launch=1
-          if [ "$_dd_held" -lt 2147483648 ] 2>/dev/null; then
-            set -- "${_dd_rest[@]}" -applaunch "$_dd_held"
-          else
-            set -- "${_dd_rest[@]}" "steam://rungameid/$_dd_held"
-          fi
-          echo "== steam: silent fast-launch for $_dd_held (skipping -gamepadui and hold-launch wait)"
-        else
-          set -- "${_dd_rest[@]}"
-          steam_hold_launch "$_dd_held" &
-        fi
+        set -- "${_dd_rest[@]}"
+        steam_hold_launch "$_dd_held" &
       fi
     fi
     if [ -s "$HOME/.dd-autolaunch" ]; then
@@ -1602,10 +1590,6 @@ case $mode in
     # none); only the system-PowerVR path (DD_STEAM_GL_PRESENT=1) changes them.
     _dd_cef=(-cef-force-gpu "${dd_steam_presentation[@]}" -cef-use-gl=angle "-cef-use-angle=${dd_steam_angle:-vulkan}")
     [ "${steam_cef_gpu:-1}" = 1 ] || _dd_cef=(-cef-disable-gpu)
-    if [ "${_dd_silent_launch:-0}" = 1 ]; then
-      _dd_ui=(-silent -nobigpicture)
-      _dd_cef=(-cef-disable-gpu)
-    fi
     if [ "${DD_DESKTOP:-}" = 1 ] && [ "${DD_STEAM_UI:-}" = desktop ]; then
       _dd_cef=(-cef-disable-gpu)
       _dd_ui=(-nobigpicture)
@@ -1636,7 +1620,7 @@ case $mode in
       echo "== steam: web helper process layout: $DD_WEBHELPER_ARGS (Mali bridge)"
     fi
     if [ "${DD_STEAM_UI:-}" != desktop ]; then
-      if [ "${_dd_silent_launch:-0}" != 1 ] && { [ "$steam_x64" = 0 ] || [ "${DD_X64_DECK:-1}" != 0 ]; }; then
+      if { [ "$steam_x64" = 0 ] || [ "${DD_X64_DECK:-1}" != 0 ]; }; then
         _dd_ui+=(-steamdeck -steamos3)
         export STEAM_GAMESCOPE_NIS_SUPPORTED=1
         export STEAM_GAMESCOPE_FANCY_SCALING_SUPPORT=1
