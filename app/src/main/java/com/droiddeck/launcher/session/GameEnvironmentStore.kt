@@ -99,6 +99,13 @@ object GameEnvironmentStore {
     }
 
     @Synchronized
+    fun setGameLanguage(context: Context, scope: String, language: String?): GameEnvironment.Config {
+        val config = GameEnvironment.withGameLanguage(read(context), scope, language)
+        save(context, config)
+        return config
+    }
+
+    @Synchronized
     fun setDefault(context: Context, scope: String, name: String, value: String): Boolean {
         val config = read(context)
         if (GameEnvironment.hasOverride(config, scope, name)) return false

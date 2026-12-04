@@ -21,6 +21,7 @@ data class SelectedGameProfile(
     val startWithoutSteamInherited: Boolean = true,
     val frameGen: FrameGen.Mode = FrameGen.Mode.OFF,
     val frameGenInherited: Boolean = true,
+    val language: String? = null,
 ) {
     val hasOverrides: Boolean
         get() = !fexPreset.inherited ||
@@ -29,7 +30,8 @@ data class SelectedGameProfile(
             environmentOverrides > 0 ||
             windowsComponentNames.isNotEmpty() ||
             !startWithoutSteamInherited ||
-            !frameGenInherited
+            !frameGenInherited ||
+            language != null
 
     companion object {
         fun resolve(
@@ -60,7 +62,7 @@ data class SelectedGameProfile(
                 )
             }
             val otherEnvironment = environment.games[game.profileKey].orEmpty().keys - FexPreset.environmentKeys -
-                GameEnvironment.NO_STEAM - GameEnvironment.GAME_RESOLUTION
+                GameEnvironment.NO_STEAM - GameEnvironment.GAME_RESOLUTION - GameEnvironment.GAME_LANGUAGE
             val startWithoutSteamSet = environment.games[game.profileKey]?.containsKey(GameEnvironment.NO_STEAM) == true
             return SelectedGameProfile(
                 appId = selectedAppId,
@@ -79,6 +81,7 @@ data class SelectedGameProfile(
                 startWithoutSteamInherited = !startWithoutSteamSet,
                 frameGen = frameGenMode,
                 frameGenInherited = frameGenInherited,
+                language = GameEnvironment.gameLanguage(environment, game.profileKey),
             )
         }
     }

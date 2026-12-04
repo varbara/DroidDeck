@@ -117,6 +117,15 @@ class SelectedGameProfileTest {
         assertEquals(ProfileValue("PERFORMANCE_TSO", true), resolve(environment = inherited)!!.fexPreset)
     }
 
+    @Test fun gameLanguageMakesProfileCustomWithoutEnvironmentOverride() {
+        val environment = GameEnvironment.withGameLanguage(GameEnvironment.Config(), game.profileKey, "thai")
+        val profile = resolve(environment = environment)
+
+        assertEquals("thai", profile!!.language)
+        assertEquals(0, profile.environmentOverrides)
+        assertTrue(profile.hasOverrides)
+    }
+
     @Test fun frameGenOverrideMakesProfileCustom() {
         val profile = resolve(
             frameGenMode = FrameGen.Mode.OFF,

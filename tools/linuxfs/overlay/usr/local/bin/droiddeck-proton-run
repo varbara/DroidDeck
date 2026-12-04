@@ -24,6 +24,12 @@ VERB = "waitforexitandrun"
 VERBS = (VERB, "run")
 SHORTCUT_BIT = 0x80000000
 STEAM_APP_LIMIT = 2 ** 31
+VALID_LANGUAGES = {
+    "english", "german", "french", "italian", "koreana", "spanish", "schinese", "tchinese",
+    "russian", "thai", "japanese", "portuguese", "polish", "danish", "dutch", "finnish",
+    "norwegian", "swedish", "hungarian", "czech", "romanian", "turkish", "brazilian", "bulgarian",
+    "greek", "arabic", "ukrainian", "latam", "vietnamese", "indonesian", "malay",
+}
 
 _compat = None
 
@@ -476,7 +482,7 @@ def find_steam_api_dlls(roots, max_depth=5):
     return found
 
 
-def restore_stale_gbe_backups(roots, max_depth=5):
+def restore_stale_gbe_backups(roots, clean_appid=False, max_depth=5):
     backups = {dll + ".dd-orig" for dll in GBE_DLLS}
     seen = set()
     for base in roots:
@@ -494,13 +500,152 @@ def restore_stale_gbe_backups(roots, max_depth=5):
             else:
                 dirnames[:] = [d for d in dirnames if d.lower() not in ("compatdata", "pfx", ".git")]
             for name in filenames:
-                if name.lower() not in backups:
+                low = name.lower()
+                if clean_appid and low == "steam_appid.txt":
+                    appid_file = os.path.join(dirpath, name)
+                    text = read_text(appid_file)
+                    if text is not None and text.strip().isdigit():
+                        try:
+                            os.unlink(appid_file)
+                            say("steam-emu: removed stale %s" % appid_file)
+                        except OSError as exc:
+                            say("steam-emu: could not remove %s (%s)" % (appid_file, exc))
+                    continue
+                if low not in backups:
                     continue
                 backup = os.path.join(dirpath, name)
                 try:
                     os.replace(backup, backup[:-len(".dd-orig")])
                 except OSError as exc:
                     say("steam-emu: could not restore %s (%s)" % (backup, exc))
+
+
+def read_steam_user(root):
+    text = read_text(os.path.join(root, "config", "loginusers.vdf"))
+    if not text:
+        return "76561197960287930", "Player"
+    tokens = compat()["tokenize"](text)
+    users = []
+    for index, token in enumerate(tokens):
+        if not token.startswith('"') or not re.fullmatch(r"7656[0-9]{13}", vdf_string(token)):
+            continue
+        if index + 1 >= len(tokens) or tokens[index + 1] != "{":
+            continue
+        entry = {"id": vdf_string(token), "persona": "", "recent": False}
+        end, depth = compat()["block_end"](tokens, index + 1), 0
+        for i in range(index + 2, end):
+            if tokens[i] in ("{", "}"):
+                depth += 1 if tokens[i] == "{" else -1
+            elif depth == 0 and tokens[i].startswith('"') and i + 1 < end:
+                key = vdf_string(tokens[i]).lower()
+                value = vdf_string(tokens[i + 1])
+                if key == "personaname":
+                    entry["persona"] = value
+                elif key == "mostrecent" and value.strip() == "1":
+                    entry["recent"] = True
+        users.append(entry)
+    if not users:
+        return "76561197960287930", "Player"
+    user = next((item for item in users if item["recent"]), users[0])
+    return user["id"], user["persona"] or "Player"
+
+
+def appmanifest_language(target):
+    try:
+        if int(target.appid) >= STEAM_APP_LIMIT:
+            return None
+    except (TypeError, ValueError):
+        return None
+    text = read_text(os.path.join(target.library, "steamapps", "appmanifest_%s.acf" % target.appid))
+    if not text:
+        return None
+    c = compat()
+    tokens = c["tokenize"](text)
+    start = c["find_block"](tokens, ["AppState", "UserConfig"])
+    if start is None:
+        start = c["find_block"](tokens, ["UserConfig"])
+    if start is None:
+        return None
+    end, depth = c["block_end"](tokens, start), 0
+    for i in range(start + 1, end):
+        if tokens[i] in ("{", "}"):
+            depth += 1 if tokens[i] == "{" else -1
+        elif depth == 0 and tokens[i].lower() == '"language"' and i + 1 < end:
+            language = vdf_string(tokens[i + 1]).strip().lower()
+            if language in VALID_LANGUAGES:
+                return language
+    return None
+
+
+def configured_game_language(scopes):
+    try:
+        with open(os.path.join(HOME, ".config", "droiddeck", "game-environment.json"), encoding="utf-8") as f:
+            games = json.load(f).get("games")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(games, dict):
+        return None
+    for scope in scopes:
+        entry = games.get(str(scope))
+        if not isinstance(entry, dict):
+            continue
+        value = entry.get("DROIDDECK_GAME_LANGUAGE")
+        if isinstance(value, str) and value.strip().lower() in VALID_LANGUAGES:
+            return value.strip().lower()
+    return None
+
+
+def resolve_game_language(target, extra_scopes=()):
+    settings = None
+    try:
+        with open(os.path.join(HOME, ".steam", "exportedsettings.json"), encoding="utf-8") as f:
+            settings = json.load(f).get("language")
+    except (OSError, ValueError, AttributeError):
+        pass
+    candidates = (
+        os.environ.get("DROIDDECK_GAME_LANGUAGE", ""),
+        configured_game_language(list(extra_scopes) + [target.appid]),
+        appmanifest_language(target),
+        os.environ.get("DD_STEAM_LANGUAGE", ""),
+        settings,
+        "english",
+    )
+    for value in candidates:
+        if isinstance(value, str) and value.strip().lower() in VALID_LANGUAGES:
+            return value.strip().lower()
+    return "english"
+
+
+def set_prefix_steam_language(compatdata, language):
+    path = os.path.join(compatdata, "pfx", "user.reg")
+    if not os.path.isfile(path):
+        return
+    text = read_text(path)
+    if text is None:
+        return
+    lines = text.splitlines(keepends=True)
+    inside, changed = False, False
+    for index, line in enumerate(lines):
+        if line.strip().startswith("["):
+            inside = bool(re.match(r'^\s*\[Software\\\\Valve\\\\Steam\]', line, re.I))
+            continue
+        if inside and re.match(r'^\s*"Language"\s*=', line, re.I):
+            lines[index] = '"Language"="%s"%s' % (language, "\n" if line.endswith("\n") else "")
+            changed = True
+            break
+    if not changed:
+        return
+    temp = path + ".tmp"
+    try:
+        with open(temp, "w", encoding="utf-8") as f:
+            f.write("".join(lines))
+        os.replace(temp, path)
+    except OSError as exc:
+        say("steam-emu: could not update Steam language (%s)" % exc)
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
 
 
 def pe_is_64bit(program):
@@ -543,7 +688,7 @@ def gbe_root():
     return None
 
 
-def prepare_cold_client(target, program, args, env):
+def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
     if os.environ.get("DD_STEAM_EMU", "1") == "0" or program.lower().endswith(".msi"):
         return None
     dlls = find_steam_api_dlls({target.install, os.path.dirname(program)})
@@ -567,6 +712,20 @@ def prepare_cold_client(target, program, args, env):
     except OSError as exc:
         say("steam-emu: could not prepare ColdClientLoader (%s)" % exc)
         return None
+    for name in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
+        source = os.path.join(gbe, name)
+        if not os.path.isfile(source):
+            continue
+        link = os.path.join(loader_dir, name)
+        try:
+            if os.path.islink(link) or os.path.exists(link):
+                os.unlink(link)
+            os.symlink(source, link)
+        except OSError:
+            try:
+                shutil.copy2(source, link)
+            except OSError as exc:
+                say("steam-emu: could not link %s (%s)" % (name, exc))
     appid = resolve_emu_appid(target, program)
     extra_dlls = os.path.join(gbe, "extra_dlls")
     lines = [
@@ -575,8 +734,8 @@ def prepare_cold_client(target, program, args, env):
         "ExeRunDir=%s" % windows_path(target.start, target.compatdata),
         "ExeCommandLine=%s" % subprocess.list2cmdline(args),
         "AppId=%s" % appid,
-        "SteamClientDll=%s" % windows_path(os.path.join(gbe, "steamclient.dll"), target.compatdata),
-        "SteamClient64Dll=%s" % windows_path(os.path.join(gbe, "steamclient64.dll"), target.compatdata),
+        "SteamClientDll=%s" % windows_path(os.path.join(loader_dir, "steamclient.dll"), target.compatdata),
+        "SteamClient64Dll=%s" % windows_path(os.path.join(loader_dir, "steamclient64.dll"), target.compatdata),
         "[Injection]",
         "ForceInjectSteamClient=0",
         "ForceInjectGameOverlayRenderer=0",
@@ -592,6 +751,20 @@ def prepare_cold_client(target, program, args, env):
     except OSError as exc:
         say("steam-emu: could not write ColdClientLoader.ini (%s)" % exc)
         return None
+    lang = resolve_game_language(target, extra_scopes)
+    steamid, persona = read_steam_user(root)
+    user_ini = "[user::general]\naccount_name=%s\naccount_steamid=%s\nlanguage=%s\n" % (persona, steamid, lang)
+    for path in (os.path.join(loader_dir, "steam_settings", "configs.user.ini"),
+                 os.path.join(target.compatdata, "pfx", "drive_c", "users", "steamuser",
+                              "AppData", "Roaming", "GSE Saves", "settings", "configs.user.ini")):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(user_ini)
+        except OSError as exc:
+            say("steam-emu: could not write %s (%s)" % (path, exc))
+    set_prefix_steam_language(target.compatdata, lang)
+    env["DROIDDECK_GAME_LANGUAGE"] = lang
     env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"
     if int(target.appid) >= STEAM_APP_LIMIT and (not env.get("SteamAppId") or env.get("SteamAppId") == "0"):
         env["SteamAppId"] = appid
@@ -606,6 +779,7 @@ def main(argv):
     game_id = None
     desktop = None
     app, start, options = None, None, None
+    extra_scopes = []
     while argv and argv[0].startswith("--"):
         option = argv.pop(0)
         if option == "--window":
@@ -659,8 +833,15 @@ def main(argv):
             say("%s does not exist" % program)
             return 2
         args = args + argv[1:]
+        extra_scopes = [app] if app is not None else []
         if app is not None and int(app) >= STEAM_APP_LIMIT:
-            target = shortcut_target(app, program, start, root)
+            real = steam_game(program, libraries(root))
+            if real is not None:
+                target = real
+                if start and os.path.isdir(start):
+                    target.start = start
+            else:
+                target = shortcut_target(app, program, start, root)
         elif prefix:
             target = fixed(program, root, prefix, compatdata)
         else:
@@ -683,8 +864,8 @@ def main(argv):
     except OSError:
         os.chdir(os.path.dirname(program))
     entry = os.path.join(folder, command)
-    restore_stale_gbe_backups({target.install, os.path.dirname(program)})
-    loader_exe = prepare_cold_client(target, program, args, env)
+    restore_stale_gbe_backups({target.install, os.path.dirname(program)}, clean_appid=(target.kind == "steam"))
+    loader_exe = prepare_cold_client(target, program, args, env, root, extra_scopes)
     if loader_exe:
         os.execve(entry, [entry, verb] + arguments(loader_exe, [], desktop, target.compatdata), env)
     os.execve(entry, [entry, verb] + arguments(program, args, desktop, target.compatdata), env)

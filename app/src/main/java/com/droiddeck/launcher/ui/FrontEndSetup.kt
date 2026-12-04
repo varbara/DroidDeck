@@ -1044,6 +1044,9 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val resetDone = stringResource(R.string.comp_game_reset_done, game.name)
     val resKey = "game-settings-res"
     val resolution = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameResolution(it, scope) }
+    val langKey = "game-settings-lang"
+    val language = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameLanguage(it, scope) }
+    val defaultLanguage = com.droiddeck.launcher.session.SteamLanguage.forLocale(java.util.Locale.getDefault())
     val screen = remember { com.droiddeck.launcher.session.SessionDisplay.screenSize(com.droiddeck.launcher.session.SessionDisplay.panelSize(appContext)) }
     val matchScreen = stringResource(R.string.display_match_screen, screen.first, screen.second)
     val scaledLabels = com.droiddeck.launcher.core.GameResolution.scales.associateWith {
@@ -1074,6 +1077,12 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
             trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
         ) { host.open = resKey }
         if (!launcher) {
+            MenuItem(
+                stringResource(R.string.game_language_title), checked = false, enabled = ready,
+                detail = if (language == null) "$useDefault · ${com.droiddeck.launcher.session.SteamLanguage.label(defaultLanguage)}"
+                    else com.droiddeck.launcher.session.SteamLanguage.label(language),
+                trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+            ) { host.open = langKey }
             val chosen = com.droiddeck.launcher.core.FexPreset.all.firstOrNull { it.id == fex }
             MenuItem(
                 stringResource(R.string.fex_preset_title), checked = false, enabled = ready,
@@ -1148,6 +1157,19 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         },
         onDismiss = { editResolution = false },
     )
+    AnchoredMenu(host.open == langKey, onDismiss = { if (host.open == langKey) host.open = null }, title = stringResource(R.string.game_language_title)) { first ->
+        MenuItem(useDefault, checked = language == null, enabled = ready,
+            detail = com.droiddeck.launcher.session.SteamLanguage.label(defaultLanguage), focusRequester = first) {
+            host.open = key
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameLanguage(it, scope, null) }
+        }
+        com.droiddeck.launcher.session.SteamLanguage.options.forEach { (code, label) ->
+            MenuItem(label, checked = language == code, enabled = ready) {
+                host.open = key
+                save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameLanguage(it, scope, code) }
+            }
+        }
+    }
     AnchoredMenu(host.open == fexKey, onDismiss = { if (host.open == fexKey) host.open = null }, title = stringResource(R.string.fex_preset_title)) { first ->
         MenuItem(useDefault, checked = fex == null, enabled = ready, detail = stringResource(generalFex.label), focusRequester = first) {
             host.open = key

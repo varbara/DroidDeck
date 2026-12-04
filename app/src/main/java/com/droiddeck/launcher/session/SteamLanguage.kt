@@ -12,6 +12,42 @@ object SteamLanguage {
         "spanish", "latam", "swedish", "thai", "turkish", "ukrainian", "vietnamese", "malay",
     )
 
+    val options: List<Pair<String, String>> = listOf(
+        "thai" to "ไทย (Thai)",
+        "english" to "English",
+        "japanese" to "日本語 (Japanese)",
+        "schinese" to "简体中文 (Simplified Chinese)",
+        "tchinese" to "繁體中文 (Traditional Chinese)",
+        "koreana" to "한국어 (Korean)",
+        "arabic" to "العربية (Arabic)",
+        "bulgarian" to "Български (Bulgarian)",
+        "czech" to "Čeština (Czech)",
+        "danish" to "Dansk (Danish)",
+        "dutch" to "Nederlands (Dutch)",
+        "finnish" to "Suomi (Finnish)",
+        "french" to "Français (French)",
+        "german" to "Deutsch (German)",
+        "greek" to "Ελληνικά (Greek)",
+        "hungarian" to "Magyar (Hungarian)",
+        "indonesian" to "Bahasa Indonesia (Indonesian)",
+        "italian" to "Italiano (Italian)",
+        "norwegian" to "Norsk (Norwegian)",
+        "polish" to "Polski (Polish)",
+        "portuguese" to "Português (Portuguese)",
+        "brazilian" to "Português do Brasil (Brazilian Portuguese)",
+        "romanian" to "Română (Romanian)",
+        "russian" to "Русский (Russian)",
+        "spanish" to "Español (Spanish)",
+        "latam" to "Español latinoamericano (Latin American Spanish)",
+        "swedish" to "Svenska (Swedish)",
+        "turkish" to "Türkçe (Turkish)",
+        "ukrainian" to "Українська (Ukrainian)",
+        "vietnamese" to "Tiếng Việt (Vietnamese)",
+        "malay" to "Bahasa Melayu (Malay)",
+    )
+
+    fun label(code: String): String = options.firstOrNull { it.first == code }?.second ?: code
+
     private val latinAmerica = setOf(
         "419", "AR", "BO", "CL", "CO", "CR", "CU", "DO", "EC", "GT", "HN", "MX", "NI", "PA", "PE",
         "PR", "PY", "SV", "US", "UY", "VE",
