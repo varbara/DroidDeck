@@ -1682,6 +1682,19 @@ def _split_wine_reg_sections(text):
     return preamble, sections
 
 
+def _is_corrupted_reg_value(block_text):
+    low = block_text.lower()
+    return _has_gbe_marker(low) or "hex(1):" in low or '=""' in low or "@=\"\"" in low
+
+
+def _consume_reg_entry(lines, index):
+    entry = [lines[index]]
+    while entry[-1].rstrip("\r\n").endswith("\\") and index + 1 < len(lines):
+        index += 1
+        entry.append(lines[index])
+    return entry, index + 1
+
+
 def _scrub_gbe_wine_reg(reg_path, is_system=False):
     if not os.path.isfile(reg_path):
         return False
@@ -1690,41 +1703,67 @@ def _scrub_gbe_wine_reg(reg_path, is_system=False):
             original = f.read()
     except OSError:
         return False
-    if not _has_gbe_marker(original):
-        return False
     preamble, sections = _split_wine_reg_sections(original)
     out = list(preamble)
     changed = False
+    steam_path_line = '"SteamPath"="C:\\\\Program Files (x86)\\\\Steam"\n'
+    steam_exe_line = '"SteamExe"="C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe"\n'
+    install_path_line = '"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"\n'
+    universe_line = '"Universe"="Public"\n'
+
     for header, lines in sections:
         key = header[1:-1].lower()
         joined = "".join(lines)
-        if not _has_gbe_marker(joined):
-            out.extend(lines)
-            continue
-        if key in (r"software\\valve\\steam\\activeprocess",
-                   r"software\\classes\\steam\\shell\\open\\command"):
+        if key == r"software\\valve\\steam\\activeprocess":
             changed = True
+            continue
+        if key in (r"software\\classes\\steam", r"software\\classes\\steam\\shell\\open\\command"):
+            if _has_gbe_marker(joined) or "hex(1):" in joined.lower() or (
+                key.endswith("command") and ('@=""' in joined or "=hex(" in joined.lower())
+            ):
+                changed = True
+                continue
+            out.extend(lines)
             continue
         if key in (r"software\\valve\\steam", r"software\\wow6432node\\valve\\steam"):
             rebuilt = [lines[0]]
-            for line in lines[1:]:
-                stripped = line.lstrip()
-                low = stripped.lower()
-                if low.startswith('"steamexe"=') and _has_gbe_marker(line):
-                    rebuilt.append('"SteamExe"="C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe"\n')
+            i = 1
+            while i < len(lines):
+                entry, next_i = _consume_reg_entry(lines, i)
+                entry_text = "".join(entry)
+                low = entry[0].lstrip().lower()
+                i = next_i
+                if low.startswith('"steamexe"='):
+                    if _is_corrupted_reg_value(entry_text) or entry[0] != steam_exe_line:
+                        if entry != [steam_exe_line]:
+                            changed = True
+                        rebuilt.append(steam_exe_line)
+                    else:
+                        rebuilt.extend(entry)
+                elif low.startswith('"steampath"='):
+                    if _is_corrupted_reg_value(entry_text) or entry[0] != steam_path_line:
+                        if entry != [steam_path_line]:
+                            changed = True
+                        rebuilt.append(steam_path_line)
+                    else:
+                        rebuilt.extend(entry)
+                elif low.startswith('"installpath"='):
+                    if _is_corrupted_reg_value(entry_text) or entry[0] != install_path_line:
+                        if entry != [install_path_line]:
+                            changed = True
+                        rebuilt.append(install_path_line)
+                    else:
+                        rebuilt.extend(entry)
+                elif low.startswith('"universe"=') and _is_corrupted_reg_value(entry_text):
+                    if entry != [universe_line]:
+                        changed = True
+                    rebuilt.append(universe_line)
+                elif low.startswith('"sourcemodinstallpath"=') and _is_corrupted_reg_value(entry_text):
                     changed = True
-                elif low.startswith('"steampath"=') and _has_gbe_marker(line):
-                    rebuilt.append('"SteamPath"="C:\\\\Program Files (x86)\\\\Steam"\n')
-                    changed = True
-                elif low.startswith('"installpath"=') and _has_gbe_marker(line):
-                    rebuilt.append('"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"\n')
-                    changed = True
-                elif low.startswith('"sourcemodinstallpath"=') and _has_gbe_marker(line):
-                    changed = True
-                elif is_system and low.startswith('"steampid"='):
+                elif low.startswith('"runningappid"=') or (is_system and low.startswith('"steampid"=')):
                     changed = True
                 else:
-                    rebuilt.append(line)
+                    rebuilt.extend(entry)
             out.extend(rebuilt)
             continue
         out.extend(lines)
@@ -1814,22 +1853,6 @@ def apply_game_language(prefix, app_id, env):
                 _atomic_write_text(user_reg, "".join(out))
         except OSError:
             pass
-    if env.get("PROTON_DISABLE_LSTEAMCLIENT") != "1" and app_id and app_id.isdigit() and 0 < int(app_id) < 2**31:
-        acf = Path(prefix).parents[1] / ("appmanifest_%s.acf" % app_id)
-        if acf.is_file():
-            try:
-                text = acf.read_text(encoding="utf-8", errors="replace")
-                updated, count = re.subn(
-                    r'("UserConfig"\s*\{[^}]*?"language"\s+")([^"]+)(")',
-                    lambda m: m.group(1) + lang + m.group(3) if m.group(2).lower() != lang else m.group(0),
-                    text,
-                    count=1,
-                    flags=re.IGNORECASE | re.DOTALL,
-                )
-                if count and updated != text:
-                    _atomic_write_text(str(acf), updated)
-            except OSError:
-                pass
 
 
 def exec_proton(command, env):
