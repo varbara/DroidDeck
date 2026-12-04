@@ -4116,3 +4116,103 @@ class ForceSsbsTest(unittest.TestCase):
                 self.assertEqual(MODULE["force_ssbs"]([str(x86 / "proton")], on), on)
             finally:
                 g["SSBS_LIB"] = old
+
+
+class GbeHealAndIsolationTest(unittest.TestCase):
+    def test_heal_after_gbe_preserves_clean_proton_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "3314060"
+            pfx = prefix / "pfx"
+            pfx.mkdir(parents=True)
+            version = prefix / "version"
+            version.write_text("11.0-100\n")
+            user_reg = pfx / "user.reg"
+            clean_user = (
+                "WINE REGISTRY Version 2\n\n"
+                "[Software\\\\Valve\\\\Steam] 1700000000\n"
+                '"SteamExe"="c:/program files (x86)/steam/steam.exe"\n'
+                '"SteamPath"="c:/program files (x86)/steam"\n'
+                '"Language"="thai"\n\n'
+                "[Software\\\\Valve\\\\Steam\\\\ActiveProcess] 1700000000\n"
+                '"SteamClientDll"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient.dll"\n'
+                '"SteamClientDll64"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll"\n'
+                '"pid"=dword:0000002a\n\n'
+            )
+            user_reg.write_text(clean_user)
+            MODULE["heal_after_gbe"](str(prefix), {}, ["proton", "waitforexitandrun", "/tmp/Sims.exe"])
+            self.assertTrue(version.is_file())
+            self.assertEqual(user_reg.read_text(), clean_user)
+
+    def test_heal_after_gbe_repairs_polluted_prefix_and_triggers_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "3314060"
+            pfx = prefix / "pfx"
+            (prefix / "dd-gbe").mkdir(parents=True)
+            (prefix / "dd-gbe" / "ColdClientLoader.ini").write_text("[SteamClient]\n")
+            pfx.mkdir(parents=True)
+            version = prefix / "version"
+            version.write_text("11.0-100\n")
+            user_reg = pfx / "user.reg"
+            user_reg.write_text(
+                "WINE REGISTRY Version 2\n\n"
+                "[Software\\\\Valve\\\\Steam] 1700000000\n"
+                '"SteamExe"=hex(1):00,00,\\\n  00,00\n'
+                '"SteamPath"="Z:\\\\compatdata\\\\3314060\\\\dd-gbe"\n\n'
+                "[Software\\\\Valve\\\\Steam\\\\ActiveProcess] 1700000000\n"
+                '"SteamClientDll"="Z:\\\\compatdata\\\\3314060\\\\dd-gbe\\\\steamclient.dll"\n\n'
+            )
+            system_reg = pfx / "system.reg"
+            system_reg.write_text(
+                "WINE REGISTRY Version 2\n\n"
+                "[Software\\\\Classes\\\\steam\\\\shell\\\\open\\\\command] 1700000000\n"
+                '@=hex(1):00,00\n\n'
+            )
+            MODULE["heal_after_gbe"](str(prefix), {}, ["proton", "waitforexitandrun", "/tmp/Sims.exe"])
+            self.assertFalse((prefix / "dd-gbe").exists())
+            self.assertFalse(version.exists())
+            healed_user = user_reg.read_text()
+            self.assertIn('"SteamPath"="c:/program files (x86)/steam"\n', healed_user)
+            self.assertIn('"SteamExe"="c:/program files (x86)/steam/steam.exe"\n', healed_user)
+            self.assertNotIn("ActiveProcess", healed_user)
+            healed_sys = system_reg.read_text()
+            self.assertIn('[Software\\\\Classes\\\\steam\\\\shell\\\\open\\\\command]', healed_sys)
+            self.assertIn('steam.exe', healed_sys)
+
+    def test_prepare_isolated_nosteam_prefix_cases(self):
+        proton_run = runpy.run_path(str(Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-proton-run"))
+        prep = proton_run["prepare_isolated_nosteam_prefix"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Case 3: steam prefix missing -> does not create steam pfx
+            steam3 = root / "100"
+            nosteam3 = root / "100-nosteam"
+            prep(str(steam3), str(nosteam3))
+            self.assertTrue(nosteam3.is_dir())
+            self.assertFalse((steam3 / "pfx").exists())
+
+            # Case 1: steam prefix exists -> clones pfx & symlinks save dirs
+            steam1 = root / "3314060"
+            nosteam1 = root / "3314060-nosteam"
+            (steam1 / "pfx/drive_c/users/steamuser/Documents").mkdir(parents=True)
+            (steam1 / "pfx/drive_c/users/steamuser/Documents/save.dat").write_text("steam-save")
+            (steam1 / "pfx/user.reg").write_text("clean-reg\n")
+            (steam1 / "version").write_text("11.0-100\n")
+            prep(str(steam1), str(nosteam1))
+            self.assertTrue((nosteam1 / "pfx/user.reg").is_file())
+            self.assertFalse((nosteam1 / "pfx/user.reg").is_symlink())
+            docs_link = nosteam1 / "pfx/drive_c/users/steamuser/Documents"
+            self.assertTrue(docs_link.is_symlink())
+            self.assertEqual((docs_link / "save.dat").read_text(), "steam-save")
+
+            # Case 2: both prefixes exist with unlinked nosteam saves -> merges & symlinks
+            steam2 = root / "200"
+            nosteam2 = root / "200-nosteam"
+            (steam2 / "pfx/drive_c/users/steamuser/Documents").mkdir(parents=True)
+            (nosteam2 / "pfx/drive_c/users/steamuser/Documents").mkdir(parents=True)
+            (nosteam2 / "pfx/drive_c/users/steamuser/Documents/new.sav").write_text("nosteam-save")
+            (nosteam2 / "pfx/drive_c/users/steamuser/AppData/Roaming/GSE Saves").mkdir(parents=True)
+            (nosteam2 / "pfx/drive_c/users/steamuser/AppData/Roaming/GSE Saves/ignore.ini").write_text("gse")
+            prep(str(steam2), str(nosteam2))
+            self.assertTrue((nosteam2 / "pfx/drive_c/users/steamuser/Documents").is_symlink())
+            self.assertEqual((steam2 / "pfx/drive_c/users/steamuser/Documents/new.sav").read_text(), "nosteam-save")
+            self.assertFalse((steam2 / "pfx/drive_c/users/steamuser/AppData/Roaming/GSE Saves").exists())

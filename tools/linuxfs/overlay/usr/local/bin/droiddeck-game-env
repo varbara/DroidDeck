@@ -6,6 +6,7 @@ import os
 import platform
 import re
 import runpy
+import shutil
 import signal
 import stat
 import struct
@@ -1706,22 +1707,32 @@ def _scrub_gbe_wine_reg(reg_path, is_system=False):
     preamble, sections = _split_wine_reg_sections(original)
     out = list(preamble)
     changed = False
-    steam_path_line = '"SteamPath"="C:\\\\Program Files (x86)\\\\Steam"\n'
-    steam_exe_line = '"SteamExe"="C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe"\n'
+    if is_system:
+        steam_path_line = '"SteamPath"="C:\\\\Program Files (x86)\\\\Steam"\n'
+        steam_exe_line = '"SteamExe"="C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe"\n'
+    else:
+        steam_path_line = '"SteamPath"="c:/program files (x86)/steam"\n'
+        steam_exe_line = '"SteamExe"="c:/program files (x86)/steam/steam.exe"\n'
     install_path_line = '"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"\n'
     universe_line = '"Universe"="Public"\n'
+    command_default_line = '@="\\"C:\\\\\\\\windows\\\\\\\\system32\\\\\\\\steam.exe\\" \\"%1\\""\n'
 
     for header, lines in sections:
         key = header[1:-1].lower()
         joined = "".join(lines)
         if key == r"software\\valve\\steam\\activeprocess":
-            changed = True
+            if _has_gbe_marker(joined) or "hex(1):" in joined.lower() or "=hex(" in joined.lower():
+                changed = True
+                continue
+            out.extend(lines)
             continue
         if key in (r"software\\classes\\steam", r"software\\classes\\steam\\shell\\open\\command"):
             if _has_gbe_marker(joined) or "hex(1):" in joined.lower() or (
                 key.endswith("command") and ('@=""' in joined or "=hex(" in joined.lower())
             ):
                 changed = True
+                if key.endswith("command"):
+                    out.extend([lines[0], command_default_line, "\n"])
                 continue
             out.extend(lines)
             continue
@@ -1733,34 +1744,25 @@ def _scrub_gbe_wine_reg(reg_path, is_system=False):
                 entry_text = "".join(entry)
                 low = entry[0].lstrip().lower()
                 i = next_i
-                if low.startswith('"steamexe"='):
-                    if _is_corrupted_reg_value(entry_text) or entry[0] != steam_exe_line:
-                        if entry != [steam_exe_line]:
-                            changed = True
-                        rebuilt.append(steam_exe_line)
-                    else:
-                        rebuilt.extend(entry)
-                elif low.startswith('"steampath"='):
-                    if _is_corrupted_reg_value(entry_text) or entry[0] != steam_path_line:
-                        if entry != [steam_path_line]:
-                            changed = True
-                        rebuilt.append(steam_path_line)
-                    else:
-                        rebuilt.extend(entry)
-                elif low.startswith('"installpath"='):
-                    if _is_corrupted_reg_value(entry_text) or entry[0] != install_path_line:
-                        if entry != [install_path_line]:
-                            changed = True
-                        rebuilt.append(install_path_line)
-                    else:
-                        rebuilt.extend(entry)
+                if low.startswith('"steamexe"=') and _is_corrupted_reg_value(entry_text):
+                    if entry != [steam_exe_line]:
+                        changed = True
+                    rebuilt.append(steam_exe_line)
+                elif low.startswith('"steampath"=') and _is_corrupted_reg_value(entry_text):
+                    if entry != [steam_path_line]:
+                        changed = True
+                    rebuilt.append(steam_path_line)
+                elif low.startswith('"installpath"=') and _is_corrupted_reg_value(entry_text):
+                    if entry != [install_path_line]:
+                        changed = True
+                    rebuilt.append(install_path_line)
                 elif low.startswith('"universe"=') and _is_corrupted_reg_value(entry_text):
                     if entry != [universe_line]:
                         changed = True
                     rebuilt.append(universe_line)
                 elif low.startswith('"sourcemodinstallpath"=') and _is_corrupted_reg_value(entry_text):
                     changed = True
-                elif low.startswith('"runningappid"=') or (is_system and low.startswith('"steampid"=')):
+                elif (low.startswith('"runningappid"=') or (is_system and low.startswith('"steampid"='))) and _is_corrupted_reg_value(entry_text):
                     changed = True
                 else:
                     rebuilt.extend(entry)
@@ -1806,10 +1808,21 @@ def heal_after_gbe(prefix, env, command):
                             print("droiddeck-game-env: removed stale %s before Steam launch" % appid_path, file=sys.stderr)
                     except OSError:
                         pass
+    gbe_dir_removed = False
+    dd_gbe_dir = os.path.join(prefix, "dd-gbe")
+    if os.path.isdir(dd_gbe_dir):
+        shutil.rmtree(dd_gbe_dir, ignore_errors=True)
+        gbe_dir_removed = True
     user_cleaned = _scrub_gbe_wine_reg(os.path.join(prefix, "pfx", "user.reg"), is_system=False)
     sys_cleaned = _scrub_gbe_wine_reg(os.path.join(prefix, "pfx", "system.reg"), is_system=True)
-    if user_cleaned or sys_cleaned:
-        print("droiddeck-game-env: restored Steam registry paths in prefix before Steam launch", file=sys.stderr)
+    if gbe_dir_removed or user_cleaned or sys_cleaned:
+        version_file = os.path.join(prefix, "version")
+        try:
+            if os.path.isfile(version_file):
+                os.unlink(version_file)
+        except OSError:
+            pass
+        print("droiddeck-game-env: healed GBE-polluted Steam prefix in %s (triggering Proton prefix refresh)" % prefix, file=sys.stderr)
 
 
 def apply_game_language(prefix, app_id, env):

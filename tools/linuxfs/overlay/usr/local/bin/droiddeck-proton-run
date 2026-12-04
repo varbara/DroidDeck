@@ -688,6 +688,63 @@ def gbe_root():
     return None
 
 
+def prepare_isolated_nosteam_prefix(steam_compatdata: str, nosteam_compatdata: str) -> None:
+    save_subdirs = ("Documents", "Saved Games", "AppData/Local", "AppData/LocalLow", "AppData/Roaming")
+    steam_pfx = os.path.join(steam_compatdata, "pfx")
+    nosteam_pfx = os.path.join(nosteam_compatdata, "pfx")
+    user_root = os.path.join("drive_c", "users", "steamuser")
+    if os.path.isdir(steam_pfx) and not os.path.isdir(nosteam_pfx):
+        os.makedirs(nosteam_compatdata, exist_ok=True)
+        for name in ("version", "config_info", "tracked_files"):
+            source = os.path.join(steam_compatdata, name)
+            if os.path.isfile(source):
+                shutil.copy2(source, os.path.join(nosteam_compatdata, name))
+        skipped = {os.path.join(user_root, subdir) for subdir in save_subdirs}
+
+        def ignore(directory, names):
+            relative = os.path.relpath(directory, steam_pfx)
+            return {name for name in names
+                    if os.path.normpath(name if relative == "." else os.path.join(relative, name)) in skipped}
+
+        shutil.copytree(steam_pfx, nosteam_pfx, symlinks=True,
+                        ignore_dangling_symlinks=True, ignore=ignore)
+        for subdir in save_subdirs:
+            steam_save_dir = os.path.join(steam_pfx, user_root, subdir)
+            nosteam_save_dir = os.path.join(nosteam_pfx, user_root, subdir)
+            os.makedirs(steam_save_dir, exist_ok=True)
+            os.makedirs(os.path.dirname(nosteam_save_dir), exist_ok=True)
+            os.symlink(steam_save_dir, nosteam_save_dir)
+    elif os.path.isdir(steam_pfx) and os.path.isdir(nosteam_pfx):
+        for subdir in save_subdirs:
+            steam_save_dir = os.path.join(steam_pfx, user_root, subdir)
+            nosteam_save_dir = os.path.join(nosteam_pfx, user_root, subdir)
+            if os.path.islink(nosteam_save_dir) and os.path.realpath(nosteam_save_dir) == os.path.realpath(steam_save_dir):
+                continue
+            os.makedirs(steam_save_dir, exist_ok=True)
+            if os.path.islink(nosteam_save_dir):
+                os.unlink(nosteam_save_dir)
+            elif os.path.isdir(nosteam_save_dir):
+                for dirpath, dirnames, filenames in os.walk(nosteam_save_dir):
+                    dirnames[:] = [name for name in dirnames if name != "GSE Saves"]
+                    relative = os.path.relpath(dirpath, nosteam_save_dir)
+                    target_dir = steam_save_dir if relative == "." else os.path.join(steam_save_dir, relative)
+                    os.makedirs(target_dir, exist_ok=True)
+                    for name in filenames:
+                        source = os.path.join(dirpath, name)
+                        destination = os.path.join(target_dir, name)
+                        try:
+                            if os.path.exists(destination) and os.path.getmtime(source) <= os.path.getmtime(destination):
+                                continue
+                        except OSError:
+                            pass
+                        shutil.copy2(source, destination)
+                shutil.rmtree(nosteam_save_dir)
+            os.makedirs(os.path.dirname(nosteam_save_dir), exist_ok=True)
+            os.symlink(steam_save_dir, nosteam_save_dir)
+    else:
+        os.makedirs(nosteam_compatdata, exist_ok=True)
+
+
 def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
     if os.environ.get("DD_STEAM_EMU", "1") == "0" or program.lower().endswith(".msi"):
         return None
@@ -698,11 +755,19 @@ def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
     if gbe is None:
         say("steam-emu: no ColdClientLoader runtime found")
         return None
+    compat = target.compatdata
+    if target.kind == "steam":
+        compat = f"{target.compatdata}-nosteam"
+        try:
+            prepare_isolated_nosteam_prefix(target.compatdata, compat)
+        except Exception as exc:
+            say("steam-emu: could not prepare isolated prefix (%s)" % exc)
+        env["STEAM_COMPAT_DATA_PATH"] = compat
     is64 = pe_is_64bit(program)
     if is64 is None:
         is64 = any(low == "steam_api64.dll" for _, low in dlls)
     loader_name = "steamclient_loader_x64.exe" if is64 else "steamclient_loader_x86.exe"
-    loader_dir = os.path.join(target.compatdata, "dd-gbe")
+    loader_dir = os.path.join(compat, "dd-gbe")
     loader_exe = os.path.join(loader_dir, loader_name)
     source_loader = os.path.join(gbe, loader_name)
     try:
@@ -730,16 +795,16 @@ def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
     extra_dlls = os.path.join(gbe, "extra_dlls")
     lines = [
         "[SteamClient]",
-        "Exe=%s" % windows_path(program, target.compatdata),
-        "ExeRunDir=%s" % windows_path(target.start, target.compatdata),
+        "Exe=%s" % windows_path(program, compat),
+        "ExeRunDir=%s" % windows_path(target.start, compat),
         "ExeCommandLine=%s" % subprocess.list2cmdline(args),
         "AppId=%s" % appid,
-        "SteamClientDll=%s" % windows_path(os.path.join(loader_dir, "steamclient.dll"), target.compatdata),
-        "SteamClient64Dll=%s" % windows_path(os.path.join(loader_dir, "steamclient64.dll"), target.compatdata),
+        "SteamClientDll=%s" % windows_path(os.path.join(loader_dir, "steamclient.dll"), compat),
+        "SteamClient64Dll=%s" % windows_path(os.path.join(loader_dir, "steamclient64.dll"), compat),
         "[Injection]",
         "ForceInjectSteamClient=0",
         "ForceInjectGameOverlayRenderer=0",
-        "DllsToInjectFolder=%s" % (windows_path(extra_dlls, target.compatdata) if os.path.isdir(extra_dlls) else ""),
+        "DllsToInjectFolder=%s" % (windows_path(extra_dlls, compat) if os.path.isdir(extra_dlls) else ""),
         "IgnoreInjectionError=1",
         "IgnoreLoaderArchDifference=1",
         "[Persistence]",
@@ -755,7 +820,7 @@ def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
     steamid, persona = read_steam_user(root)
     user_ini = "[user::general]\naccount_name=%s\naccount_steamid=%s\nlanguage=%s\n" % (persona, steamid, lang)
     for path in (os.path.join(loader_dir, "steam_settings", "configs.user.ini"),
-                 os.path.join(target.compatdata, "pfx", "drive_c", "users", "steamuser",
+                 os.path.join(compat, "pfx", "drive_c", "users", "steamuser",
                               "AppData", "Roaming", "GSE Saves", "settings", "configs.user.ini")):
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -763,7 +828,7 @@ def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
                 f.write(user_ini)
         except OSError as exc:
             say("steam-emu: could not write %s (%s)" % (path, exc))
-    set_prefix_steam_language(target.compatdata, lang)
+    set_prefix_steam_language(compat, lang)
     env["DROIDDECK_GAME_LANGUAGE"] = lang
     env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"
     if int(target.appid) >= STEAM_APP_LIMIT and (not env.get("SteamAppId") or env.get("SteamAppId") == "0"):

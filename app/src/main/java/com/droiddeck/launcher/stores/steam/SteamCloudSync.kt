@@ -5,11 +5,18 @@ import android.util.Log
 import com.droiddeck.launcher.session.SessionPrefs
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** Moves a Steam game's cloud saves down before it launches and up after the session ends. */
 object SteamCloudSync {
     private const val TAG = "SteamCloudSync"
     private val INSTALL_DIR = Regex("\"installdir\"\\s+\"((?:\\\\.|[^\"\\\\])*)\"", RegexOption.IGNORE_CASE)
+    private val launchSyncExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "steam-cloud-sync").apply { isDaemon = true }
+    }
 
     private data class Paths(val steamRoot: String, val installDir: String, val compatDir: String)
 
@@ -65,7 +72,19 @@ object SteamCloudSync {
 
     fun syncBeforeLaunch(context: Context, appId: Long) {
         if (appId <= 0 || appId >= 0x80000000L) return
-        sync(context, appId.toInt(), "down")
+        val future = launchSyncExecutor.submit { sync(context, appId.toInt(), "down") }
+        try {
+            future.get(10, TimeUnit.SECONDS)
+        } catch (e: TimeoutException) {
+            future.cancel(true)
+            Log.w(TAG, "cloud down $appId: timed out after 10s")
+        } catch (e: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            Log.w(TAG, "cloud down $appId: interrupted")
+        } catch (e: ExecutionException) {
+            Log.w(TAG, "cloud down $appId: ${e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName}")
+        }
     }
 
     fun syncAfterExit(context: Context, appId: Int) {
