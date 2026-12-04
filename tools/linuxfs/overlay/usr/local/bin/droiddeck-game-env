@@ -1701,11 +1701,11 @@ def _scrub_gbe_wine_reg(reg_path, is_system=False):
         if not _has_gbe_marker(joined):
             out.extend(lines)
             continue
-        if not is_system and key in (r"software\\valve\\steam\\activeprocess",
-                                     r"software\\classes\\steam\\shell\\open\\command"):
+        if key in (r"software\\valve\\steam\\activeprocess",
+                   r"software\\classes\\steam\\shell\\open\\command"):
             changed = True
             continue
-        if not is_system and key == r"software\\valve\\steam":
+        if key in (r"software\\valve\\steam", r"software\\wow6432node\\valve\\steam"):
             rebuilt = [lines[0]]
             for line in lines[1:]:
                 stripped = line.lstrip()
@@ -1716,21 +1716,12 @@ def _scrub_gbe_wine_reg(reg_path, is_system=False):
                 elif low.startswith('"steampath"=') and _has_gbe_marker(line):
                     rebuilt.append('"SteamPath"="C:\\\\Program Files (x86)\\\\Steam"\n')
                     changed = True
-                elif low.startswith('"sourcemodinstallpath"=') and _has_gbe_marker(line):
-                    changed = True
-                else:
-                    rebuilt.append(line)
-            out.extend(rebuilt)
-            continue
-        if is_system and key in (r"software\\valve\\steam", r"software\\wow6432node\\valve\\steam"):
-            rebuilt = [lines[0]]
-            for line in lines[1:]:
-                stripped = line.lstrip()
-                low = stripped.lower()
-                if low.startswith('"installpath"=') and _has_gbe_marker(line):
+                elif low.startswith('"installpath"=') and _has_gbe_marker(line):
                     rebuilt.append('"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"\n')
                     changed = True
-                elif low.startswith('"steampid"='):
+                elif low.startswith('"sourcemodinstallpath"=') and _has_gbe_marker(line):
+                    changed = True
+                elif is_system and low.startswith('"steampid"='):
                     changed = True
                 else:
                     rebuilt.append(line)
