@@ -243,10 +243,13 @@ def pack_digests(root, name):
     return digests
 
 
+BUNDLED_WINDOWS_PREFIXES = ('assets/linuxfs/usr/local/lib/droiddeck-emu/gbe/',)
+
+
 def windows_binaries(package):
     found = []
     for info in package.infolist():
-        if info.is_dir():
+        if info.is_dir() or info.filename.startswith(BUNDLED_WINDOWS_PREFIXES):
             continue
         with package.open(info) as entry:
             if entry.read(2) == b'MZ':
