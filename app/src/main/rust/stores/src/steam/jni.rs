@@ -1,6 +1,7 @@
 //! JNI surface of the Steam store: `com.droiddeck.launcher.stores.steam.SteamNative`
 //! (see `JNI.md`). Every answer is a JSON object with `"ok"`; failures carry `"error"`.
 
+use crate::steam::cloud;
 use crate::steam::install::{self, Events, StartRequest};
 use crate::steam::register::{self, LibraryRoot};
 use crate::steam::session;
@@ -413,6 +414,49 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
                 "ok": true,
                 "removedShared": report.removed_shared,
                 "keptShared": report.kept_shared,
+            }),
+            Err(err) => error(err),
+        }
+    });
+    answer(&mut env, value)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nativeCloudSync(
+    mut env: JNIEnv,
+    _class: JClass,
+    app_id: jint,
+    direction: JString,
+    steam_root: JString,
+    install_dir: JString,
+    compat_dir: JString,
+    _ca_bundle_path: JString,
+) -> jstring {
+    let direction = jstring_to_string(&mut env, &direction);
+    let steam_root = PathBuf::from(jstring_to_string(&mut env, &steam_root));
+    let install_dir = PathBuf::from(jstring_to_string(&mut env, &install_dir));
+    let compat_dir = PathBuf::from(jstring_to_string(&mut env, &compat_dir));
+    let value = guarded(|| {
+        if app_id <= 0 {
+            return error("bad arguments");
+        }
+        let Some(live) = session::current() else {
+            return error("not signed in");
+        };
+        match cloud::sync_app(
+            &live,
+            app_id as u32,
+            &direction,
+            &steam_root,
+            &install_dir,
+            &compat_dir,
+        ) {
+            Ok(report) => json!({
+                "ok": true,
+                "downloaded": report.downloaded,
+                "uploaded": report.uploaded,
+                "deleted": report.deleted,
+                "skipped": report.skipped,
             }),
             Err(err) => error(err),
         }

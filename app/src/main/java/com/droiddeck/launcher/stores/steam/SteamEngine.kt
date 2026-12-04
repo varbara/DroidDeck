@@ -94,6 +94,9 @@ internal object SteamEngine {
     fun plan(context: Context, appId: Int, language: String): JSONObject =
         signedCall(context, "plan") { SteamNative.nativePlan(appId, language) }
 
+    fun cloudSync(context: Context, appId: Int, direction: String, steamRoot: String, installDir: String, compatDir: String): JSONObject =
+        signedCall(context, "cloudSync") { SteamNative.nativeCloudSync(appId, direction, steamRoot, installDir, compatDir, "") }
+
     fun uninstall(appId: Int, steamRoot: String, host: String, guest: String, roots: String): JSONObject {
         synchronized(lock) {
             return call("uninstall") { SteamNative.nativeUninstall(appId, steamRoot, host, guest, roots) }

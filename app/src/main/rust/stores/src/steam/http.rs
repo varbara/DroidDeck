@@ -24,7 +24,29 @@ pub fn get(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result<Respons
     runtime.block_on(get_async(url, timeout, ca_bundle_path))
 }
 
-async fn get_async(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result<Response, String> {
+pub fn request_with_headers(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<Vec<u8>>,
+    timeout: Duration,
+    ca_bundle_path: &str,
+) -> Result<Response, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| format!("runtime: {err}"))?;
+    runtime.block_on(request_with_headers_async(
+        method,
+        url,
+        headers,
+        body,
+        timeout,
+        ca_bundle_path,
+    ))
+}
+
+fn build_client(timeout: Duration, ca_bundle_path: &str) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(crate::fetch_tuning::connect_timeout())
@@ -37,14 +59,12 @@ async fn get_async(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result
             builder = builder.add_root_certificate(cert);
         }
     }
-    let client = builder
+    builder
         .build()
-        .map_err(|err| format!("http client: {err}"))?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|err| format!("http get: {}", err.without_url()))?;
+        .map_err(|err| format!("http client: {err}"))
+}
+
+async fn read_response(mut response: reqwest::Response) -> Result<Response, String> {
     let status = response.status().as_u16();
     let content_length = response.content_length();
     let limit = if status == 200 {
@@ -55,7 +75,6 @@ async fn get_async(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result
     if status == 200 && content_length.is_some_and(|len| len > limit as u64) {
         return Err(format!("http body: larger than {limit} bytes"));
     }
-    let mut response = response;
     let mut body = Vec::new();
     while let Some(chunk) = response
         .chunk()
@@ -76,4 +95,42 @@ async fn get_async(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result
         content_length,
         body,
     })
+}
+
+async fn get_async(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result<Response, String> {
+    let client = build_client(timeout, ca_bundle_path)?;
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|err| format!("http get: {}", err.without_url()))?;
+    read_response(response).await
+}
+
+async fn request_with_headers_async(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<Vec<u8>>,
+    timeout: Duration,
+    ca_bundle_path: &str,
+) -> Result<Response, String> {
+    let client = build_client(timeout, ca_bundle_path)?;
+    let mut request = match method.to_ascii_uppercase().as_str() {
+        "GET" => client.get(url),
+        "PUT" => client.put(url),
+        "POST" => client.post(url),
+        other => return Err(format!("http method: unsupported {other}")),
+    };
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    if let Some(body) = body {
+        request = request.body(body);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|err| format!("http {method}: {}", err.without_url()))?;
+    read_response(response).await
 }

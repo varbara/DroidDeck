@@ -9,4 +9,5 @@ object SteamNative {
     @JvmStatic external fun nativeCancel(handle: Long)
     @JvmStatic external fun nativeRelease(handle: Long)
     @JvmStatic external fun nativeUninstall(appId: Int, steamRoot: String, gameLibraryHost: String, gameLibraryGuest: String, libraryRootsJson: String): String
+    @JvmStatic external fun nativeCloudSync(appId: Int, direction: String, steamRoot: String, installDir: String, compatDir: String, caBundlePath: String): String
 }
