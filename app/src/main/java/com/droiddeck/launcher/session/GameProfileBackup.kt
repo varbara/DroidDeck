@@ -72,7 +72,7 @@ object GameProfileBackup {
         val protonKey = json.optString("proton", "").trim()
         if (protonKey.isNotEmpty()) {
             val matched = runCatching {
-                ComponentsManager.inspect(context).protons.firstOrNull {
+                ComponentsManager.protons(context).firstOrNull {
                     it.dir.name == protonKey || it.id == protonKey || it.name == protonKey
                 }
             }.getOrNull()
