@@ -580,6 +580,30 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         GameSaves.savesDir().mkdirs()
         pickSaveDir.launch(InAppFilePicker.buildDirIntent(this, getString(R.string.main_saves_pick_folder, name, layout.label(this)), GameSaves.savesDir().path))
     }
+
+    private fun exportConfig(sg: Library.SteamGame) {
+        val scope = sg.profileKey
+        onSavePicked = { dir ->
+            saveAction(getString(R.string.main_config_exporting, sg.name)) {
+                val (out, count) = com.droiddeck.launcher.session.GameProfileBackup.export(this, sg.name, scope, dir)
+                getString(R.string.main_config_exported, count, out.path.removePrefix("/storage/emulated/0/"))
+            }
+        }
+        com.droiddeck.launcher.session.GameProfileBackup.configsDir().mkdirs()
+        pickSaveDir.launch(InAppFilePicker.buildDirIntent(this, getString(R.string.main_config_pick_folder, sg.name), com.droiddeck.launcher.session.GameProfileBackup.configsDir().path))
+    }
+
+    private fun importConfig(sg: Library.SteamGame) {
+        val scope = sg.profileKey
+        onSavePicked = { file ->
+            saveAction(getString(R.string.main_config_importing, sg.name)) {
+                val count = com.droiddeck.launcher.session.GameProfileBackup.import(this, scope, file)
+                getString(R.string.main_config_imported, count, sg.name)
+            }
+        }
+        com.droiddeck.launcher.session.GameProfileBackup.configsDir().mkdirs()
+        pickSaveZip.launch(InAppFilePicker.buildIntent(this, listOf("json"), getString(R.string.main_config_pick_file, sg.name), com.droiddeck.launcher.session.GameProfileBackup.configsDir().path))
+    }
     private fun addGameExe(path: String) {
         val exe = java.io.File(path)
         Thread({
@@ -1142,7 +1166,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             val added = if (com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game)) runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull() else null
             val command = com.droiddeck.launcher.session.NoSteamLaunch.command(game, added)
             if (game.appId > 0 && com.droiddeck.launcher.frontend.Library.fromSteamClient(game)) {
-                com.droiddeck.launcher.stores.steam.SteamCloudSync.syncBeforeLaunch(app, game.appId.toLong())
+                com.droiddeck.launcher.stores.steam.SteamCloudSync.syncBeforeLaunch(app, game.appId.toLong(), game.gameFiles)
             }
             ui.post {
                 onHandled()
@@ -1677,6 +1701,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onGameComponents = { game -> openComponents(gameKey = game.profileKey) },
                         onComponentsTab = { tab -> openComponents(focusContent = true, tab = tab) },
                         onSaveImport = { sg -> importSaves(sg.name) { GameSaves.game(this@FrontEndActivity, sg) } },
+                        onConfigExport = { sg -> exportConfig(sg) },
+                        onConfigImport = { sg -> importConfig(sg) },
                         onAddonImport = { sg, target -> importAddons(sg.name, target) },
                         onAddonDelete = { target, name ->
                             saveAction(getString(R.string.main_addons_deleting, name)) {

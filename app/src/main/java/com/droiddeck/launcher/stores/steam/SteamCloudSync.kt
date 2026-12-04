@@ -2,6 +2,7 @@ package com.droiddeck.launcher.stores.steam
 
 import android.content.Context
 import android.util.Log
+import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.session.SessionPrefs
 import org.json.JSONObject
 import java.io.File
@@ -18,7 +19,22 @@ object SteamCloudSync {
         Thread(runnable, "steam-cloud-sync").apply { isDaemon = true }
     }
 
+    data class SyncResult(
+        val ok: Boolean,
+        val downloaded: Int = 0,
+        val uploaded: Int = 0,
+        val deleted: Int = 0,
+        val skipped: Int = 0,
+        val error: String? = null,
+    )
+
     private data class Paths(val steamRoot: String, val installDir: String, val compatDir: String)
+
+    fun steamAppIdOf(game: Library.SteamGame): Int? = when {
+        game.appId > 0 && game.gameId in 1L until 0x80000000L &&
+            (game.source == Library.SOURCE_STEAM || game.source == Library.ADDED) -> game.appId
+        else -> null
+    }
 
     private fun unescape(value: String): String {
         if ('\\' !in value) return value
@@ -38,7 +54,12 @@ object SteamCloudSync {
         return out
     }
 
-    private fun resolve(context: Context, appId: Int): Paths? {
+    private fun resolve(
+        context: Context,
+        appId: Int,
+        installDirOverride: File? = null,
+        compatDirOverride: File? = null,
+    ): Paths? {
         val steamRoot = SessionPrefs.steamRoot(context, SessionPrefs.activeSteamClientArch(context))
         for (library in libraries(context, steamRoot)) {
             val acf = File(library, "steamapps/appmanifest_$appId.acf")
@@ -52,27 +73,56 @@ object SteamCloudSync {
                 File(library, "steamapps/compatdata/$appId").absolutePath,
             )
         }
+        if (installDirOverride != null) {
+            val compat = compatDirOverride ?: File(steamRoot, "steamapps/compatdata/$appId")
+            return Paths(steamRoot.absolutePath, installDirOverride.absolutePath, compat.absolutePath)
+        }
         return null
     }
 
-    private fun sync(context: Context, appId: Int, direction: String) {
-        val paths = resolve(context, appId) ?: run {
-            Log.w(TAG, "cloud $direction $appId: no installed manifest")
-            return
-        }
-        runCatching {
-            SteamEngine.cloudSync(context, appId, direction, paths.steamRoot, paths.installDir, paths.compatDir)
-        }.onSuccess { answer: JSONObject ->
-            if (answer.optBoolean("ok")) Log.i(TAG, "cloud $direction $appId: ok")
-            else Log.w(TAG, "cloud $direction $appId: ${answer.optString("error")}")
-        }.onFailure {
-            Log.w(TAG, "cloud $direction $appId: ${it.javaClass.simpleName}")
+    fun syncManual(
+        context: Context,
+        appId: Int,
+        direction: String,
+        installDirOverride: File? = null,
+        compatDirOverride: File? = null,
+    ): SyncResult {
+        if (appId <= 0) return SyncResult(ok = false, error = "invalid app id")
+        val paths = resolve(context, appId, installDirOverride, compatDirOverride)
+            ?: return SyncResult(ok = false, error = "no installed manifest")
+        return runCatching {
+            val answer: JSONObject = SteamEngine.cloudSync(
+                context, appId, direction, paths.steamRoot, paths.installDir, paths.compatDir,
+            )
+            if (answer.optBoolean("ok")) {
+                val res = SyncResult(
+                    ok = true,
+                    downloaded = answer.optInt("downloaded", 0),
+                    uploaded = answer.optInt("uploaded", 0),
+                    deleted = answer.optInt("deleted", 0),
+                    skipped = answer.optInt("skipped", 0),
+                )
+                Log.i(TAG, "cloud $direction $appId: ok down=${res.downloaded} up=${res.uploaded}")
+                res
+            } else {
+                val err = answer.optString("error").ifBlank { "sync failed" }
+                Log.w(TAG, "cloud $direction $appId: $err")
+                SyncResult(ok = false, error = err)
+            }
+        }.getOrElse {
+            val msg = it.message ?: it.javaClass.simpleName
+            Log.w(TAG, "cloud $direction $appId: $msg")
+            SyncResult(ok = false, error = msg)
         }
     }
 
-    fun syncBeforeLaunch(context: Context, appId: Long) {
+    private fun sync(context: Context, appId: Int, direction: String) {
+        syncManual(context, appId, direction)
+    }
+
+    fun syncBeforeLaunch(context: Context, appId: Long, installDirOverride: File? = null) {
         if (appId <= 0 || appId >= 0x80000000L) return
-        val future = launchSyncExecutor.submit { sync(context, appId.toInt(), "down") }
+        val future = launchSyncExecutor.submit { syncManual(context, appId.toInt(), "down", installDirOverride) }
         try {
             future.get(10, TimeUnit.SECONDS)
         } catch (e: TimeoutException) {

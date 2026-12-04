@@ -19,6 +19,7 @@ import java.util.zip.ZipOutputStream
 
 object GameSaves {
     enum class Layout(val app: String, val rootPrefix: String, val user: String) {
+        STEAM("Steam", "drive_c/", "steamuser"),
         GAMEHUB("GameHub", "/drive_c/", "steamuser"),
         WINLATOR("Winlator", "drive_c/", "xuser");
 
@@ -36,10 +37,31 @@ object GameSaves {
     fun savesDir(): File = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DroidDeck/Saves")
     private fun backupsDir(): File = File(savesDir(), "backups")
 
+    fun defaultSteamPrefix(context: Context, game: Library.SteamGame): File? {
+        val appId = com.droiddeck.launcher.stores.steam.SteamCloudSync.steamAppIdOf(game) ?: return null
+        val steamRoot = SessionPrefs.steamRoot(context, SessionPrefs.activeSteamClientArch(context))
+        return File(steamRoot, "steamapps/compatdata/$appId/pfx")
+    }
+
+    private fun steamUserdataRemote(context: Context, appId: Int): File? {
+        if (appId <= 0) return null
+        val steamRoot = SessionPrefs.steamRoot(context, SessionPrefs.activeSteamClientArch(context))
+        val userdata = File(steamRoot, "userdata")
+        if (!userdata.isDirectory) return null
+        val accounts = userdata.listFiles()
+            ?.filter { it.isDirectory && it.name.all(Char::isDigit) && it.name != "0" }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        val existing = accounts.firstOrNull { File(it, "$appId/remote").isDirectory }
+        val account = existing ?: accounts.firstOrNull() ?: return null
+        return File(account, "$appId/remote")
+    }
+
     fun game(context: Context, game: Library.SteamGame): Game {
         val root = if (ubisoft(game)) ubisoftRoot(context, game) else null
-        val saves = game.protonPrefix?.let { prefix -> if (ubisoft(game)) root?.let { ubisoftSaves(prefix, it) }.orEmpty() else locate(prefix, game) }.orEmpty()
-        return Game(game, game.protonPrefix, saves, root)
+        val prefix = game.protonPrefix ?: defaultSteamPrefix(context, game)
+        val saves = prefix?.let { p -> if (ubisoft(game)) root?.let { ubisoftSaves(p, it) }.orEmpty() else locate(p, game) }.orEmpty()
+        return Game(game, prefix, saves, root)
     }
 
     fun saves(context: Context, prefix: File, game: Library.SteamGame): List<SaveDir> =
@@ -134,26 +156,52 @@ object GameSaves {
         if (roots.isEmpty() && ubisoft(game.game)) error(context.getString(R.string.saves_none_found, game.game.name))
         dir.mkdirs()
         val out = File(dir, "${safe(game.game.name)}_${stamp()}.zip")
-        val count = zipProfile(profile(prefix), roots.ifEmpty { null }, layout, out)
+        val steamAppId = if (layout == Layout.STEAM) com.droiddeck.launcher.stores.steam.SteamCloudSync.steamAppIdOf(game.game) else null
+        val remoteDir = steamAppId?.let { steamUserdataRemote(context, it)?.takeIf(File::isDirectory) }
+            ?: steamAppId?.let { File(profile(prefix), "AppData/Roaming/GSE Saves/$it/remote").takeIf(File::isDirectory) }
+        val count = zipProfile(profile(prefix), roots.ifEmpty { null }, layout, out, steamAppId, remoteDir)
         if (count == 0) { out.delete(); error(context.getString(R.string.saves_none_found, game.game.name)) }
         return out to count
     }
 
-    private fun zipProfile(profile: File, roots: List<String>?, layout: Layout, out: File): Int {
-        if (!profile.isDirectory) return 0
-        val scope = roots?.map { File(profile, it) }?.filter { it.exists() } ?: listOf(profile)
+    private fun zipProfile(
+        profile: File,
+        roots: List<String>?,
+        layout: Layout,
+        out: File,
+        steamAppId: Int? = null,
+        steamRemoteDir: File? = null,
+    ): Int {
         var count = 0
         ZipOutputStream(BufferedOutputStream(FileOutputStream(out))).use { zos ->
-            for (top in scope) top.walkTopDown()
-                .onEnter { d -> d.relativeTo(profile).path.replace(File.separatorChar, '/').let { !it.equals("AppData/Local/Temp", true) && !it.equals("AppData/Local/CrashDumps", true) } }
-                .filter { it.isFile }
-                .forEach { f ->
-                    val rel = f.relativeTo(profile).path.replace(File.separatorChar, '/')
-                    zos.putNextEntry(ZipEntry("${layout.rootPrefix}users/${layout.user}/$rel"))
+            if (profile.isDirectory) {
+                val scope = roots?.map { File(profile, it) }?.filter { it.exists() } ?: listOf(profile)
+                for (top in scope) top.walkTopDown()
+                    .onEnter { d ->
+                        d.relativeTo(profile).path.replace(File.separatorChar, '/').let {
+                            !it.equals("AppData/Local/Temp", true) &&
+                                !it.equals("AppData/Local/CrashDumps", true) &&
+                                !(layout == Layout.STEAM && (it.equals("AppData/Roaming/GSE Saves", true) || it.equals("AppData/Roaming/Microsoft", true)))
+                        }
+                    }
+                    .filter { it.isFile }
+                    .forEach { f ->
+                        val rel = f.relativeTo(profile).path.replace(File.separatorChar, '/')
+                        zos.putNextEntry(ZipEntry("${layout.rootPrefix}users/${layout.user}/$rel"))
+                        f.inputStream().use { it.copyTo(zos) }
+                        zos.closeEntry()
+                        count++
+                    }
+            }
+            if (steamAppId != null && steamRemoteDir != null && steamRemoteDir.isDirectory) {
+                steamRemoteDir.walkTopDown().filter { it.isFile }.forEach { f ->
+                    val rel = f.relativeTo(steamRemoteDir).path.replace(File.separatorChar, '/')
+                    zos.putNextEntry(ZipEntry("steam_userdata/$steamAppId/remote/$rel"))
                     f.inputStream().use { it.copyTo(zos) }
                     zos.closeEntry()
                     count++
                 }
+            }
         }
         return count
     }
@@ -162,8 +210,8 @@ object GameSaves {
     fun import(context: Context, game: Game, zip: File): Pair<Int, File?> {
         val prefix = game.prefix ?: error(context.getString(R.string.saves_not_launched, game.game.name))
         val driveC = File(prefix, "drive_c")
-        if (!driveC.isDirectory) error(context.getString(R.string.saves_not_launched, game.game.name))
         if (!looksLikeSaveZip(zip)) error(context.getString(R.string.saves_not_save_zip, zip.name))
+        if (!driveC.isDirectory) profile(prefix).mkdirs()
 
         val scoped = if (ubisoft(game.game)) game.root ?: error(context.getString(R.string.saves_none_found, game.game.name)) else null
         if (scoped != null) {
@@ -175,23 +223,48 @@ object GameSaves {
         }
         backupsDir().mkdirs()
         val backup = File(backupsDir(), "${safe(game.game.name)}_${stamp()}_${System.currentTimeMillis()}.zip")
+        val steamAppId = com.droiddeck.launcher.stores.steam.SteamCloudSync.steamAppIdOf(game.game)
+        val existingRemote = steamAppId?.let { steamUserdataRemote(context, it)?.takeIf(File::isDirectory) }
         val backedUp = if (scoped != null && File(profile(prefix), scoped).walkTopDown().none { it.isFile }) 0
-            else zipProfile(profile(prefix), scoped?.let(::listOf), Layout.GAMEHUB, backup)
+            else zipProfile(profile(prefix), scoped?.let(::listOf), Layout.STEAM, backup, steamAppId, existingRemote)
         if (backedUp == 0) backup.delete()
 
         val base = (if (scoped != null) File(profile(prefix), scoped) else driveC).canonicalFile
+        val remoteTarget = steamAppId?.let { steamUserdataRemote(context, it) }
+        val gseRemoteTarget = steamAppId?.let { id ->
+            val nosteamPfx = File(prefix.parentFile?.path + "-nosteam", "pfx")
+            if (nosteamPfx.isDirectory) File(profile(nosteamPfx), "AppData/Roaming/GSE Saves/$id/remote") else null
+        }
         var written = 0
         ZipInputStream(BufferedInputStream(zip.inputStream())).use { zis ->
             var e = zis.nextEntry
             while (e != null) {
-                remap(e.name)?.let { rel ->
-                    val out = File(driveC, rel).canonicalFile
-                    if (out.path.startsWith(base.path + File.separator)) {
+                val steamRel = steamUserdataRel(e.name)
+                if (steamRel != null && remoteTarget != null) {
+                    val out = File(remoteTarget, steamRel).canonicalFile
+                    if (out.path.startsWith(remoteTarget.canonicalFile.path + File.separator)) {
                         if (e.isDirectory) out.mkdirs()
                         else {
                             out.parentFile?.mkdirs()
                             Files.copy(zis, out.toPath(), StandardCopyOption.REPLACE_EXISTING)
                             written++
+                            if (gseRemoteTarget != null) {
+                                val mirror = File(gseRemoteTarget, steamRel)
+                                mirror.parentFile?.mkdirs()
+                                runCatching { Files.copy(out.toPath(), mirror.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+                            }
+                        }
+                    }
+                } else {
+                    remap(e.name)?.let { rel ->
+                        val out = File(driveC, rel).canonicalFile
+                        if (out.path.startsWith(base.path + File.separator)) {
+                            if (e.isDirectory) out.mkdirs()
+                            else {
+                                out.parentFile?.mkdirs()
+                                Files.copy(zis, out.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                                written++
+                            }
                         }
                     }
                 }
@@ -205,23 +278,36 @@ object GameSaves {
     fun layoutOf(zip: File): Layout? = runCatching {
         ZipInputStream(BufferedInputStream(zip.inputStream())).use { zis ->
             var e = zis.nextEntry
+            var detected: Layout? = null
             while (e != null) {
+                if (steamUserdataRel(e.name) != null) return@use Layout.STEAM
                 val segs = driveCSegments(e.name)
                 if (segs != null && segs.size >= 2 && segs[0].equals("users", true) && !segs[1].equals("Public", true))
-                    return@use if (segs[1].equals("xuser", true)) Layout.WINLATOR else Layout.GAMEHUB
+                    detected = if (segs[1].equals("xuser", true)) Layout.WINLATOR else Layout.GAMEHUB
                 e = zis.nextEntry
             }
-            null
+            detected
         }
     }.getOrNull()
 
     private fun looksLikeSaveZip(zip: File): Boolean = runCatching {
         ZipInputStream(BufferedInputStream(zip.inputStream())).use { zis ->
             var e = zis.nextEntry
-            while (e != null) { if (driveCSegments(e.name) != null) return@use true; e = zis.nextEntry }
+            while (e != null) {
+                if (driveCSegments(e.name) != null || steamUserdataRel(e.name) != null) return@use true
+                e = zis.nextEntry
+            }
             false
         }
     }.getOrDefault(false)
+
+    private fun steamUserdataRel(raw: String): String? {
+        val segs = raw.replace('\\', '/').trimStart('/').split("/").filter { it.isNotEmpty() && it != "." }
+        if (segs.size < 4 || !segs[0].equals("steam_userdata", true) || !segs[2].equals("remote", true)) return null
+        val rest = segs.drop(3)
+        if (rest.isEmpty() || rest.any { it == ".." }) return null
+        return rest.joinToString("/")
+    }
 
     private fun remap(raw: String): String? {
         val segs = driveCSegments(raw)?.takeIf { it.isNotEmpty() } ?: return null

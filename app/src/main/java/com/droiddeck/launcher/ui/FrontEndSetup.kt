@@ -885,7 +885,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     val wincompPicks = remember(wincompKey, wincompOpen) { wincompKey?.let { com.droiddeck.launcher.session.WinComponents.picks(context, it) }.orEmpty() }
     val steamScope = game?.let { com.droiddeck.launcher.session.NoSteamLaunch.scope(it) }
     val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && steamScope != null) { m ->
-        Box(m) { GameSettingsCard(host, game, steamScope) }
+        Box(m) { GameSettingsCard(host, game, steamScope, onConfigExport = { a.onConfigExport(game) }, onConfigImport = { a.onConfigImport(game) }) }
     } else null
     val frameGenMenuContent: @Composable () -> Unit = {
         FrameGenMenu(
@@ -1007,16 +1007,28 @@ internal fun rememberGameSettings(scope: String, defaultNoSteam: Boolean = false
 }
 
 @Composable
-private fun GameSettingsCard(host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame, scope: String) {
+private fun GameSettingsCard(
+    host: MenuHost,
+    game: com.droiddeck.launcher.frontend.Library.SteamGame,
+    scope: String,
+    onConfigExport: (() -> Unit)? = null,
+    onConfigImport: (() -> Unit)? = null,
+) {
     val state = rememberGameSettings(scope, com.droiddeck.launcher.session.NoSteamLaunch.defaultsToDirect(game))
     SettingCard(stringResource(R.string.game_settings_card), stringResource(if (state.noSteam) R.string.game_steam_without else R.string.game_steam_with), "card:$GAME_SETTINGS_MENU", Modifier.fillMaxSize()) {
         host.open = if (host.open == GAME_SETTINGS_MENU) null else GAME_SETTINGS_MENU
     }
-    GameSettingsMenus(host, game, state)
+    GameSettingsMenus(host, game, state, onConfigExport = onConfigExport, onConfigImport = onConfigImport)
 }
 
 @Composable
-internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame, state: GameSettingsState) {
+internal fun GameSettingsMenus(
+    host: MenuHost,
+    game: com.droiddeck.launcher.frontend.Library.SteamGame,
+    state: GameSettingsState,
+    onConfigExport: (() -> Unit)? = null,
+    onConfigImport: (() -> Unit)? = null,
+) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val colors = MaterialTheme.colorScheme
     val scope = state.scope
@@ -1065,6 +1077,14 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameResolution(it, scope, choice) }
     }
     var editResolution by remember(scope) { mutableStateOf(false) }
+    LaunchedEffect(host.open == key) {
+        if (host.open == key) {
+            val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull()
+            }
+            if (fresh != null) state.config = fresh
+        }
+    }
     AnchoredMenu(host.open == key, onDismiss = { if (host.open == key) host.open = null }, title = stringResource(R.string.game_settings_menu_title, game.name)) { first ->
         MenuItem(stringResource(R.string.game_no_steam_title), checked = noSteam, enabled = ready,
             detail = stringResource(R.string.game_no_steam_detail), focusRequester = first) {
@@ -1102,6 +1122,20 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                 },
                 trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
             ) { host.open = syncKey }
+        }
+        if (onConfigExport != null) {
+            MenuItem(stringResource(R.string.game_config_export), checked = false, enabled = ready,
+                detail = stringResource(R.string.game_config_export_detail)) {
+                host.open = null
+                onConfigExport()
+            }
+        }
+        if (onConfigImport != null) {
+            MenuItem(stringResource(R.string.game_config_import), checked = false, enabled = ready,
+                detail = stringResource(R.string.game_config_import_detail)) {
+                host.open = null
+                onConfigImport()
+            }
         }
         MenuItem(stringResource(R.string.game_settings_default), checked = false, enabled = ready,
             detail = stringResource(R.string.game_settings_default_detail)) {

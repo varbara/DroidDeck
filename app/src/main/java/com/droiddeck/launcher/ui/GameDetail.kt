@@ -211,7 +211,8 @@ internal fun GameDetail(
         if (achievementState != null) add(GameTab.ACHIEVEMENTS)
         val cloud = game?.library == Library.XBOX_CLOUD
         if (game != null && !cloud) add(GameTab.LAUNCH)
-        if (game != null && game.library == Library.ADDED && prefix != null) add(GameTab.SAVES)
+        val hasSteamCloud = game != null && com.droiddeck.launcher.stores.steam.SteamCloudSync.steamAppIdOf(game) != null
+        if (game != null && !cloud && (prefix != null || hasSteamCloud)) add(GameTab.SAVES)
         if (addonTargets.isNotEmpty()) add(GameTab.ADDONS)
         if ((game != null && !cloud) || installed != null) add(GameTab.INSTALL)
     }
@@ -293,7 +294,11 @@ internal fun GameDetail(
                                 stringResource(R.string.game_tab_achievements_count, stringResource(R.string.achievements_title), achievementState.done, list.size)
                             } ?: stringResource(R.string.achievements_title)
                             GameTab.LAUNCH -> stringResource(R.string.game_tab_launch)
-                            GameTab.SAVES -> stringResource(if (CloudSaves.supports(Store.byId(source))) R.string.game_tab_saves_cloud else R.string.games_saves)
+                            GameTab.SAVES -> stringResource(
+                                if (CloudSaves.supports(Store.byId(source)) || (game != null && com.droiddeck.launcher.stores.steam.SteamCloudSync.steamAppIdOf(game) != null))
+                                    R.string.game_tab_saves_cloud
+                                else R.string.games_saves,
+                            )
                             GameTab.ADDONS -> stringResource(R.string.game_tab_addons)
                             GameTab.INSTALL -> stringResource(R.string.game_tab_install)
                         }
@@ -310,7 +315,7 @@ internal fun GameDetail(
                                 }
                                 GameTab.ACHIEVEMENTS -> achievementState?.let { st -> AchievementsTab(StoreAchievements.forSource(store?.id)?.label.orEmpty(), st) }
                                 GameTab.LAUNCH -> if (game != null) LaunchTab(game, s, a, hopRail)
-                                GameTab.SAVES -> if (game != null && prefix != null) SavesTab(game, prefix, a)
+                                GameTab.SAVES -> if (game != null) SavesTab(game, prefix, a)
                                 GameTab.ADDONS -> if (game != null) AddonsTab(game, addonTargets, s.sessionRunning, a)
                                 GameTab.INSTALL -> InstallTab(game, installed, item, store)
                             }
@@ -1043,11 +1048,13 @@ private fun ShortcutFields(game: Library.SteamGame, folder: File) {
 }
 
 @Composable
-private fun SavesTab(g: Library.SteamGame, prefix: File, a: FrontEndActions) {
+private fun SavesTab(g: Library.SteamGame, prefix: File?, a: FrontEndActions) {
     val context = LocalContext.current.applicationContext
+    val effectivePrefix = prefix ?: remember(g.gameId) { GameSaves.defaultSteamPrefix(context, g) }
     var synced by remember(g.gameId) { mutableStateOf(0) }
-    val saves by produceState<List<GameSaves.SaveDir>?>(null, g.gameId, synced) {
-        value = withContext(Dispatchers.IO) { runCatching { GameSaves.saves(context, prefix, g) }.getOrDefault(emptyList()) }
+    val saves by produceState<List<GameSaves.SaveDir>?>(null, g.gameId, effectivePrefix, synced) {
+        value = if (effectivePrefix == null) emptyList()
+        else withContext(Dispatchers.IO) { runCatching { GameSaves.saves(context, effectivePrefix, g) }.getOrDefault(emptyList()) }
     }
     val found = saves
     val summary = when {
@@ -1063,22 +1070,72 @@ private fun SavesTab(g: Library.SteamGame, prefix: File, a: FrontEndActions) {
             )
         }
     }
+    val steamAppId = com.droiddeck.launcher.stores.steam.SteamCloudSync.steamAppIdOf(g)
     Column(Modifier.fillMaxWidth().tabPanel(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(summary, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp).readable().padding(4.dp))
         if (CloudSaves.supports(Store.byId(g.source))) {
             SectionLabel(stringResource(R.string.store_cloud_saves))
             CloudRows(g) { synced++ }
             SectionLabel(stringResource(R.string.games_saves))
+        } else if (steamAppId != null) {
+            SectionLabel(stringResource(R.string.steam_cloud_section))
+            SteamCloudRows(g, steamAppId, effectivePrefix) { synced++ }
+            SectionLabel(stringResource(R.string.games_saves))
         }
         MenuItem(stringResource(R.string.games_import_saves), checked = false) { a.onSaveImport(g) }
+        if (steamAppId != null) {
+            MenuItem(stringResource(R.string.games_export_steam), checked = false) { a.onSaveExport(g, GameSaves.Layout.STEAM) }
+        }
         MenuItem(stringResource(R.string.games_export_gamehub), checked = false) { a.onSaveExport(g, GameSaves.Layout.GAMEHUB) }
         MenuItem(stringResource(R.string.games_export_winlator), checked = false) { a.onSaveExport(g, GameSaves.Layout.WINLATOR) }
-        found?.firstOrNull()?.let { d ->
-            MenuItem(stringResource(R.string.games_open_save_folder), checked = false, detail = d.relPath) {
-                a.onBrowseFiles(File(prefix, "drive_c/users/steamuser/" + d.relPath))
+        if (effectivePrefix != null) {
+            found?.firstOrNull()?.let { d ->
+                MenuItem(stringResource(R.string.games_open_save_folder), checked = false, detail = d.relPath) {
+                    a.onBrowseFiles(File(effectivePrefix, "drive_c/users/steamuser/" + d.relPath))
+                }
             }
         }
     }
+}
+
+@Composable
+private fun SteamCloudRows(g: Library.SteamGame, appId: Int, prefix: File?, onSynced: () -> Unit = {}) {
+    val context = LocalContext.current.applicationContext
+    var busy by remember(g.gameId) { mutableStateOf<String?>(null) }
+    val pending = stringResource(R.string.cloud_pending)
+    fun runSync(direction: String) {
+        if (busy != null) return
+        busy = direction
+        Thread({
+            val compatDir = prefix?.parentFile
+            val res = com.droiddeck.launcher.stores.steam.SteamCloudSync.syncManual(
+                context, appId, direction, installDirOverride = g.gameFiles, compatDirOverride = compatDir,
+            )
+            val msg = when {
+                !res.ok -> context.getString(R.string.steam_cloud_failed, res.error.orEmpty())
+                direction == "down" && res.downloaded > 0 -> context.getString(R.string.steam_cloud_downloaded, res.downloaded)
+                direction == "up" && res.uploaded > 0 -> context.getString(R.string.steam_cloud_uploaded, res.uploaded)
+                else -> context.getString(R.string.steam_cloud_up_to_date)
+            }
+            StoresState.post {
+                busy = null
+                onSynced()
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }, "steam-cloud-manual").start()
+    }
+    MenuItem(
+        stringResource(R.string.cloud_download),
+        checked = false,
+        enabled = busy == null,
+        detail = if (busy == "down") pending else stringResource(R.string.steam_cloud_download_detail),
+    ) { runSync("down") }
+    MenuItem(
+        stringResource(R.string.cloud_upload),
+        checked = false,
+        enabled = busy == null,
+        detail = if (busy == "up") pending else stringResource(R.string.steam_cloud_upload_detail),
+    ) { runSync("up") }
 }
 
 @Composable
