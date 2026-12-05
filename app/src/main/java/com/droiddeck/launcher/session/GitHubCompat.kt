@@ -128,8 +128,10 @@ object GitHubCompat {
             }.getOrDefault("unavailable")
         } ?: "n/a"
 
-        val sessionTail = sessionDir?.let { tailLines(File(it, "session.log"), 35) }.orEmpty()
-        val appTail = sessionDir?.let { tailLines(File(it, "app.log"), 25) }.orEmpty()
+        val sessionHighlights = sessionDir?.let { extractErrorLines(File(it, "session.log"), 40) }.orEmpty()
+        val sessionTail = sessionDir?.let { tailLines(File(it, "session.log"), 15) }.orEmpty()
+        val debugSnippet = sessionDir?.let { latestGameDebugSnippet(it, 30) }.orEmpty()
+        val appTail = sessionDir?.let { tailLines(File(it, "app.log"), 15) }.orEmpty()
 
         val rawReport = buildString {
             appendLine("- **App:** DroidDeck ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
@@ -139,6 +141,20 @@ object GitHubCompat {
             appendLine("- **Driver:** ${hw.optString("driver")}")
             appendLine("- **Game env:** `$envText`")
             if (sessionDir != null) appendLine("- **Session folder:** `${sessionDir.name}`")
+            if (sessionHighlights.isNotBlank()) {
+                appendLine()
+                appendLine("### session.log (errors / proton / launch)")
+                appendLine("```")
+                appendLine(sessionHighlights)
+                appendLine("```")
+            }
+            if (debugSnippet.isNotBlank()) {
+                appendLine()
+                appendLine("### game-debug / wine log")
+                appendLine("```")
+                appendLine(debugSnippet)
+                appendLine("```")
+            }
             if (sessionTail.isNotBlank()) {
                 appendLine()
                 appendLine("### session.log (tail)")
@@ -158,6 +174,38 @@ object GitHubCompat {
         copyToClipboard(context, "DroidDeck Log Report", clean)
         val title = "[Log] ${gameName ?: "Session"} (${scope ?: "general"})"
         return issueIntent(title, "bug-log", clean, fallbackNote = "Full log copied to clipboard — please paste here.")
+    }
+
+    private val ERROR_LINE = Regex(
+        "(?i)(err:|seh:|fixme:.*(unimpl|stub)|unhandled|exception|segfault|sigsegv|fatal|crash|executable override|droiddeck-game-env:|droiddeck-proton:|protonfixes|wined3d|dxvk|vkd3d|d3d8|ddraw|fex|assert|failed to|cannot open|not found)"
+    )
+
+    private fun extractErrorLines(file: File, maxLines: Int): String {
+        if (!file.isFile) return ""
+        return runCatching {
+            file.readLines(Charsets.UTF_8)
+                .filter { line ->
+                    ERROR_LINE.containsMatchIn(line) &&
+                        !line.contains("gameoverlayrenderer.so") &&
+                        !line.contains("BLUETOOTH_CONNECT")
+                }
+                .takeLast(maxLines)
+                .joinToString("\n")
+        }.getOrDefault("")
+    }
+
+    private fun latestGameDebugSnippet(sessionDir: File, maxLines: Int): String {
+        val candidates = buildList {
+            File(sessionDir, "game-debug").takeIf { it.isDirectory }?.listFiles()
+                ?.filter { it.isFile && it.length() > 0 }?.let(::addAll)
+            sessionDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".log") && it.name !in setOf("session.log", "app.log") && it.length() > 0 }
+                ?.let(::addAll)
+        }.sortedByDescending { it.lastModified() }
+        val newest = candidates.firstOrNull() ?: return ""
+        val errs = extractErrorLines(newest, maxLines)
+        val body = errs.ifBlank { tailLines(newest, maxLines) }
+        return if (body.isBlank()) "" else "# ${newest.name}\n$body"
     }
 
     private fun tailLines(file: File, maxLines: Int): String {
