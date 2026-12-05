@@ -82,6 +82,22 @@ object GameEnvironment {
         return withScopeValue(config, scope, GAME_RESOLUTION, choice?.let(GameResolution::format))
     }
 
+    const val GAME_EXE = "DROIDDECK_GAME_EXE"
+
+    fun gameExe(config: Config, scope: String): String? =
+        if (scope.isEmpty()) null
+        else config.games[scope]?.get(GAME_EXE)?.trim()?.replace('\\', '/')?.takeIf {
+            it.isNotEmpty() && !it.startsWith("/") && ".." !in it.split('/')
+        }
+
+    fun withGameExe(config: Config, scope: String, exe: String?): Config {
+        require(scope.isNotEmpty() && validScope(scope))
+        val normalized = exe?.trim()?.replace('\\', '/')?.trimStart('/')?.takeIf {
+            it.isNotEmpty() && ".." !in it.split('/')
+        }
+        return withScopeValue(config, scope, GAME_EXE, normalized)
+    }
+
     fun effective(config: Config, preset: String, scope: String, forceSsbs: Boolean = false): Map<String, String?> =
         defaults(preset, forceSsbs) + config.shared + if (scope.isEmpty()) emptyMap() else knownGames[scope].orEmpty() + config.games[scope].orEmpty()
 

@@ -560,6 +560,10 @@
     <string name="game_language_title">Game language</string>
     <string name="game_settings_card">Settings</string>
     <string name="game_settings_menu_title">%1$s Settings</string>
+    <string name="game_exe_title">Executable path</string>
+    <string name="game_exe_default">Default (Launcher)</string>
+    <string name="game_exe_browse">Browse game folder…</string>
+    <string name="game_exe_pick_title">Choose executable for %1$s</string>
     <string name="game_config_export">Export config…</string>
     <string name="game_config_export_detail">Save this game\'s settings to a JSON file.</string>
     <string name="game_config_import">Import config…</string>

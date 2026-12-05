@@ -616,6 +616,38 @@ def resolve_game_language(target, extra_scopes=()):
     return "english"
 
 
+def resolve_game_exe_override(target, extra_scopes, program):
+    raw = os.environ.get("DROIDDECK_GAME_EXE", "").strip()
+    if not raw:
+        try:
+            with open(os.path.join(HOME, ".config", "droiddeck", "game-environment.json"), encoding="utf-8") as f:
+                games = json.load(f).get("games")
+        except (OSError, ValueError, AttributeError):
+            games = None
+        if isinstance(games, dict):
+            for scope in list(extra_scopes) + [target.appid]:
+                entry = games.get(str(scope))
+                if isinstance(entry, dict) and isinstance(entry.get("DROIDDECK_GAME_EXE"), str):
+                    raw = entry["DROIDDECK_GAME_EXE"].strip()
+                    if raw:
+                        break
+    rel = raw.replace("\\", "/").lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        return program
+    base = target.install if target.install and os.path.isdir(target.install) else os.path.dirname(program)
+    candidate = os.path.abspath(os.path.join(base, rel))
+    try:
+        if os.path.commonpath([os.path.abspath(base), candidate]) != os.path.abspath(base):
+            return program
+    except ValueError:
+        return program
+    if os.path.isfile(candidate):
+        target.start = os.path.dirname(candidate)
+        say("executable override -> %s" % candidate)
+        return candidate
+    return program
+
+
 def set_prefix_steam_language(compatdata, language):
     path = os.path.join(compatdata, "pfx", "user.reg")
     if not os.path.isfile(path):
@@ -882,6 +914,7 @@ def main(argv):
     if options is None:
         options = steam_options(app, root) if app is not None else ""
     extra, args = split_options(options)
+    extra_scopes = []
     if not argv:
         if int(app) >= STEAM_APP_LIMIT:
             say("shortcut %s needs its program" % app)
@@ -911,6 +944,7 @@ def main(argv):
             target = fixed(program, root, prefix, compatdata)
         else:
             target = locate(program, root)
+    program = resolve_game_exe_override(target, extra_scopes, program)
     available = tools(root)
     name, why = choose_tool(target.appid, mapping(root), available)
     if name is None:

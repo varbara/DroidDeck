@@ -108,7 +108,7 @@ internal fun pickListing(dir: File, kind: PickKind, showHidden: Boolean = false)
 
 @Composable
 internal fun ExePickerDialog(
-    title: String, kind: PickKind = PickKind.EXE, start: File? = null,
+    title: String, kind: PickKind = PickKind.EXE, start: File? = null, lockedRoot: File? = null,
     onAddAll: ((File, Boolean) -> Unit)? = null, onPick: (File) -> Unit, onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -152,12 +152,22 @@ internal fun ExePickerDialog(
             },
         )
     }
-    val volumes = remember(refreshTick) { pickVolumes(ctx) }
+    val volumes = remember(refreshTick, lockedRoot) {
+        if (lockedRoot != null && lockedRoot.isDirectory) listOf(PickVolume(lockedRoot, lockedRoot.name, removable = false))
+        else pickVolumes(ctx)
+    }
     fun volumeOf(d: File) = volumes.filter { d.path == it.root.path || d.path.startsWith(it.root.path + "/") }.maxByOrNull { it.root.path.length }
-    var dir by remember { mutableStateOf(start?.takeIf { it.isDirectory && volumeOf(it) != null }) }
+    var dir by remember { mutableStateOf((start ?: lockedRoot)?.takeIf { it.isDirectory && volumeOf(it) != null }) }
     val volume = dir?.let { volumeOf(it) }
-    val up = { dir = dir?.let { d -> if (volume == null || d.path == volume.root.path) null else d.parentFile } }
-    val back = { if (dir == null) close() else up() }
+    val up = {
+        dir = dir?.let { d ->
+            if (volume == null || d.path == volume.root.path) {
+                if (lockedRoot != null) null else null
+            } else d.parentFile
+        }
+        Unit
+    }
+    val back = { if (dir == null || (lockedRoot != null && dir?.path == lockedRoot.path)) close() else up() }
     val first = remember(dir) { FocusRequester() }
     LaunchedEffect(dir) { focusWithinFrames({ false }) { first } }
     val listing = remember(dir, showHidden, refreshTick) { dir?.let { pickListing(it, kind, showHidden) } }
@@ -199,7 +209,9 @@ internal fun ExePickerDialog(
                     }
                 } else {
                     val shownListing = listing ?: PickListing(emptyList(), emptyList())
-                    PickerRow(Icons.AutoMirrored.Outlined.ArrowBack, "..", null, focus = first, onClick = up)
+                    if (lockedRoot == null || dir?.path != lockedRoot.path) {
+                        PickerRow(Icons.AutoMirrored.Outlined.ArrowBack, "..", null, focus = first, onClick = up)
+                    }
                     if (onAddAll != null && shownListing.folders.any { it.readable }) {
                         PickerRow(Icons.Filled.Add, stringResource(R.string.games_add_all), null, accent = true) { onAddAll(dir!!, showHidden); close() }
                     }

@@ -1825,6 +1825,38 @@ def heal_after_gbe(prefix, env, command):
         print("droiddeck-game-env: healed GBE-polluted Steam prefix in %s (triggering Proton prefix refresh)" % prefix, file=sys.stderr)
 
 
+def apply_game_exe_override(command, env):
+    if len(command) <= 2 or command[1] != "waitforexitandrun":
+        return command
+    prog = command[2]
+    low = prog.lower()
+    if low.endswith("steamclient_loader_x64.exe") or low.endswith("steamclient_loader_x86.exe"):
+        return command
+    raw = (env.get("DROIDDECK_GAME_EXE") or "").strip()
+    rel = raw.replace("\\", "/").lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        return command
+    base = env.get("STEAM_COMPAT_INSTALL_PATH") or (os.path.dirname(prog) if os.path.isabs(prog) else "")
+    if not base or not os.path.isdir(base):
+        return command
+    candidate = os.path.abspath(os.path.join(base, rel))
+    try:
+        if os.path.commonpath([os.path.abspath(base), candidate]) != os.path.abspath(base):
+            return command
+    except ValueError:
+        return command
+    if not os.path.isfile(candidate):
+        return command
+    updated = list(command)
+    updated[2] = candidate
+    try:
+        os.chdir(os.path.dirname(candidate))
+    except OSError:
+        pass
+    print("droiddeck-game-env: executable override -> %s" % candidate, file=sys.stderr)
+    return updated
+
+
 def apply_game_language(prefix, app_id, env):
     lang = (env.get("DROIDDECK_GAME_LANGUAGE") or "").strip().lower()
     if lang not in STEAM_LANGUAGES:
@@ -2044,6 +2076,7 @@ def main():
     after = None
     prefix = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     if app_id and prefix and len(command) > 1 and command[1] == "waitforexitandrun":
+        command = apply_game_exe_override(command, env)
         try:
             heal_after_gbe(prefix, env, command)
             apply_game_language(prefix, app_id, env)

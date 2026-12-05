@@ -1080,6 +1080,10 @@ internal fun GameSettingsMenus(
     val resolution = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameResolution(it, scope) }
     val langKey = "game-settings-lang"
     val language = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameLanguage(it, scope) }
+    val exeKey = "game-settings-exe"
+    val gameExe = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameExe(it, scope) }
+    val gameFolder = game.gameFiles?.takeIf { it.isDirectory }
+    var pickingExe by remember(scope) { mutableStateOf(false) }
     val defaultLanguage = com.droiddeck.launcher.session.SteamLanguage.forLocale(java.util.Locale.getDefault())
     val screen = remember { com.droiddeck.launcher.session.SessionDisplay.screenSize(com.droiddeck.launcher.session.SessionDisplay.panelSize(appContext)) }
     val matchScreen = stringResource(R.string.display_match_screen, screen.first, screen.second)
@@ -1119,6 +1123,11 @@ internal fun GameSettingsMenus(
             trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
         ) { host.open = resKey }
         if (!launcher) {
+            if (gameFolder != null) MenuItem(
+                stringResource(R.string.game_exe_title), checked = gameExe != null, enabled = ready,
+                detail = gameExe ?: stringResource(R.string.game_exe_default),
+                trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+            ) { host.open = exeKey }
             MenuItem(
                 stringResource(R.string.game_language_title), checked = false, enabled = ready,
                 detail = if (language == null) "$useDefault · ${com.droiddeck.launcher.session.SteamLanguage.label(defaultLanguage)}"
@@ -1234,6 +1243,36 @@ internal fun GameSettingsMenus(
         },
         onDismiss = { editResolution = false },
     )
+    AnchoredMenu(host.open == exeKey, onDismiss = { if (host.open == exeKey) host.open = null }, title = stringResource(R.string.game_exe_title)) { first ->
+        MenuItem(stringResource(R.string.game_exe_default), checked = gameExe == null, enabled = ready, focusRequester = first) {
+            host.open = key
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameExe(it, scope, null) }
+        }
+        if (gameExe != null) {
+            MenuItem(gameExe, checked = true, enabled = false) {}
+        }
+        if (gameFolder != null) {
+            MenuItem(stringResource(R.string.game_exe_browse), checked = false, enabled = ready) {
+                host.open = null
+                pickingExe = true
+            }
+        }
+    }
+    if (pickingExe && gameFolder != null) {
+        ExePickerDialog(
+            title = stringResource(R.string.game_exe_pick_title, game.name),
+            start = gameFolder,
+            lockedRoot = gameFolder,
+            onDismiss = { pickingExe = false },
+            onPick = { picked ->
+                pickingExe = false
+                val rel = runCatching { picked.relativeTo(gameFolder).path.replace(java.io.File.separatorChar, '/') }.getOrNull()
+                if (!rel.isNullOrBlank()) {
+                    save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameExe(it, scope, rel) }
+                }
+            },
+        )
+    }
     AnchoredMenu(host.open == langKey, onDismiss = { if (host.open == langKey) host.open = null }, title = stringResource(R.string.game_language_title)) { first ->
         MenuItem(useDefault, checked = language == null, enabled = ready,
             detail = com.droiddeck.launcher.session.SteamLanguage.label(defaultLanguage), focusRequester = first) {
