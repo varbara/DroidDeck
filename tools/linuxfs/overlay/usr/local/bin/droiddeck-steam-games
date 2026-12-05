@@ -234,6 +234,9 @@ def remember_tried(steam_root, account, appids):
 
 
 def watch(steam_root, listing):
+    cache = Path(os.environ.get("HOME", "/root"), ".cache/droiddeck")
+    (cache / "steam-import.json").unlink(missing_ok=True)
+    (cache / "steam-import.answer").unlink(missing_ok=True)
     games = [game for game in read_json(listing, []) if not store_game(game) and not game.get("native") and steam_program(game)]
     if os.environ.get("DD_STEAM_OFFLINE") == "1" or not games:
         return
