@@ -885,7 +885,16 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     val wincompPicks = remember(wincompKey, wincompOpen) { wincompKey?.let { com.droiddeck.launcher.session.WinComponents.picks(context, it) }.orEmpty() }
     val steamScope = game?.let { com.droiddeck.launcher.session.NoSteamLaunch.scope(it) }
     val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && steamScope != null) { m ->
-        Box(m) { GameSettingsCard(host, game, steamScope, onConfigExport = { a.onConfigExport(game) }, onConfigImport = { a.onConfigImport(game) }) }
+        Box(m) {
+            GameSettingsCard(
+                host, game, steamScope,
+                onConfigExport = { a.onConfigExport(game) },
+                onConfigImport = { a.onConfigImport(game) },
+                onConfigFetchGitHub = { a.onConfigFetchGitHub(game) },
+                onConfigShareGitHub = { a.onConfigShareGitHub(game) },
+                onReportLogGitHub = { a.onReportLogGitHub(game) },
+            )
+        }
     } else null
     val frameGenMenuContent: @Composable () -> Unit = {
         FrameGenMenu(
@@ -1013,12 +1022,22 @@ private fun GameSettingsCard(
     scope: String,
     onConfigExport: (() -> Unit)? = null,
     onConfigImport: (() -> Unit)? = null,
+    onConfigFetchGitHub: (() -> Unit)? = null,
+    onConfigShareGitHub: (() -> Unit)? = null,
+    onReportLogGitHub: (() -> Unit)? = null,
 ) {
     val state = rememberGameSettings(scope, com.droiddeck.launcher.session.NoSteamLaunch.defaultsToDirect(game))
     SettingCard(stringResource(R.string.game_settings_card), stringResource(if (state.noSteam) R.string.game_steam_without else R.string.game_steam_with), "card:$GAME_SETTINGS_MENU", Modifier.fillMaxSize()) {
         host.open = if (host.open == GAME_SETTINGS_MENU) null else GAME_SETTINGS_MENU
     }
-    GameSettingsMenus(host, game, state, onConfigExport = onConfigExport, onConfigImport = onConfigImport)
+    GameSettingsMenus(
+        host, game, state,
+        onConfigExport = onConfigExport,
+        onConfigImport = onConfigImport,
+        onConfigFetchGitHub = onConfigFetchGitHub,
+        onConfigShareGitHub = onConfigShareGitHub,
+        onReportLogGitHub = onReportLogGitHub,
+    )
 }
 
 @Composable
@@ -1028,6 +1047,9 @@ internal fun GameSettingsMenus(
     state: GameSettingsState,
     onConfigExport: (() -> Unit)? = null,
     onConfigImport: (() -> Unit)? = null,
+    onConfigFetchGitHub: (() -> Unit)? = null,
+    onConfigShareGitHub: (() -> Unit)? = null,
+    onReportLogGitHub: (() -> Unit)? = null,
 ) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val colors = MaterialTheme.colorScheme
@@ -1135,6 +1157,27 @@ internal fun GameSettingsMenus(
                 detail = stringResource(R.string.game_config_import_detail)) {
                 host.open = null
                 onConfigImport()
+            }
+        }
+        if (onConfigFetchGitHub != null) {
+            MenuItem(stringResource(R.string.game_config_community_load), checked = false, enabled = ready,
+                detail = stringResource(R.string.game_config_community_load_detail)) {
+                host.open = null
+                onConfigFetchGitHub()
+            }
+        }
+        if (onConfigShareGitHub != null) {
+            MenuItem(stringResource(R.string.game_config_share_github), checked = false, enabled = ready,
+                detail = stringResource(R.string.game_config_share_github_detail)) {
+                host.open = null
+                onConfigShareGitHub()
+            }
+        }
+        if (onReportLogGitHub != null) {
+            MenuItem(stringResource(R.string.game_log_report_github), checked = false, enabled = ready,
+                detail = stringResource(R.string.game_log_report_github_detail)) {
+                host.open = null
+                onReportLogGitHub()
             }
         }
         MenuItem(stringResource(R.string.game_settings_default), checked = false, enabled = ready,

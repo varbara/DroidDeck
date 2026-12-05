@@ -604,6 +604,68 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         com.droiddeck.launcher.session.GameProfileBackup.configsDir().mkdirs()
         pickSaveZip.launch(InAppFilePicker.buildIntent(this, listOf("json"), getString(R.string.main_config_pick_file, sg.name), com.droiddeck.launcher.session.GameProfileBackup.configsDir().path))
     }
+
+    private fun fetchCommunityConfig(sg: Library.SteamGame) {
+        val scope = sg.profileKey
+        android.widget.Toast.makeText(this, getString(R.string.community_config_fetching, sg.name), android.widget.Toast.LENGTH_SHORT).show()
+        Thread({
+            val result = runCatching { com.droiddeck.launcher.session.GitHubCompat.fetchConfigs(scope) }
+            ui.post {
+                result.onFailure { err ->
+                    android.widget.Toast.makeText(this, getString(R.string.community_config_failed, err.message.orEmpty()), android.widget.Toast.LENGTH_LONG).show()
+                }.onSuccess { list ->
+                    if (list.isEmpty()) {
+                        android.widget.Toast.makeText(this, getString(R.string.community_config_none, sg.name), android.widget.Toast.LENGTH_LONG).show()
+                        return@onSuccess
+                    }
+                    val labels = list.map { cfg ->
+                        listOf(cfg.device, cfg.gpu, cfg.driver).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { cfg.file }
+                    }.toTypedArray()
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle(getString(R.string.community_config_pick_title, sg.name))
+                        .setItems(labels) { _, which ->
+                            val picked = list[which]
+                            saveAction(getString(R.string.community_config_applying)) {
+                                val count = com.droiddeck.launcher.session.GitHubCompat.downloadAndImport(this, scope, picked.path)
+                                getString(R.string.main_config_imported, count, sg.name)
+                            }
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+            }
+        }, "github-config-fetch").start()
+    }
+
+    private fun shareConfigToGitHub(sg: Library.SteamGame) {
+        val scope = sg.profileKey
+        Thread({
+            val intent = runCatching { com.droiddeck.launcher.session.GitHubCompat.buildConfigIssueIntent(this, sg.name, scope) }
+            ui.post {
+                intent.onSuccess {
+                    runCatching { startActivity(it) }
+                    android.widget.Toast.makeText(this, R.string.github_opened_clipboard, android.widget.Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    android.widget.Toast.makeText(this, err.message ?: "Failed", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "github-config-share").start()
+    }
+
+    private fun reportLogToGitHub(sg: Library.SteamGame) {
+        val scope = sg.profileKey
+        Thread({
+            val intent = runCatching { com.droiddeck.launcher.session.GitHubCompat.buildLogIssueIntent(this, sg.name, scope) }
+            ui.post {
+                intent.onSuccess {
+                    runCatching { startActivity(it) }
+                    android.widget.Toast.makeText(this, R.string.github_opened_clipboard, android.widget.Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    android.widget.Toast.makeText(this, err.message ?: "Failed", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "github-log-report").start()
+    }
     private fun addGameExe(path: String) {
         val exe = java.io.File(path)
         Thread({
@@ -1703,6 +1765,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onSaveImport = { sg -> importSaves(sg.name) { GameSaves.game(this@FrontEndActivity, sg) } },
                         onConfigExport = { sg -> exportConfig(sg) },
                         onConfigImport = { sg -> importConfig(sg) },
+                        onConfigFetchGitHub = { sg -> fetchCommunityConfig(sg) },
+                        onConfigShareGitHub = { sg -> shareConfigToGitHub(sg) },
+                        onReportLogGitHub = { sg -> reportLogToGitHub(sg) },
                         onAddonImport = { sg, target -> importAddons(sg.name, target) },
                         onAddonDelete = { target, name ->
                             saveAction(getString(R.string.main_addons_deleting, name)) {
