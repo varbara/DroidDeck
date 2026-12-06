@@ -720,6 +720,73 @@ def gbe_root():
     return None
 
 
+def expose_steam_for_desktop_exe(compatdata: str, steam_root: str) -> None:
+    src_steamapps = os.path.join(steam_root, "steamapps")
+    if not os.path.isdir(src_steamapps):
+        return
+    steam_dir = os.path.join(compatdata, "pfx", "drive_c", "Program Files (x86)", "Steam")
+    dst_steamapps = os.path.join(steam_dir, "steamapps")
+    dst_config = os.path.join(steam_dir, "config")
+    os.makedirs(dst_steamapps, exist_ok=True)
+    os.makedirs(dst_config, exist_ok=True)
+
+    src_common = os.path.join(src_steamapps, "common")
+    dst_common = os.path.join(dst_steamapps, "common")
+    if os.path.isdir(src_common):
+        if os.path.islink(dst_common) and os.path.realpath(dst_common) != os.path.realpath(src_common):
+            os.unlink(dst_common)
+        if not os.path.exists(dst_common) and not os.path.islink(dst_common):
+            os.symlink(src_common, dst_common)
+
+    src_manifests = {
+        name for name in os.listdir(src_steamapps)
+        if name.startswith("appmanifest_") and name.endswith(".acf")
+        and os.path.isfile(os.path.join(src_steamapps, name))
+    }
+    for name in list(os.listdir(dst_steamapps)):
+        if name.startswith("appmanifest_") and name.endswith(".acf"):
+            dst = os.path.join(dst_steamapps, name)
+            if os.path.islink(dst) and name not in src_manifests:
+                os.unlink(dst)
+    for name in sorted(src_manifests):
+        src = os.path.join(src_steamapps, name)
+        dst = os.path.join(dst_steamapps, name)
+        if os.path.islink(dst) and os.path.realpath(dst) != os.path.realpath(src):
+            os.unlink(dst)
+        if not os.path.exists(dst) and not os.path.islink(dst):
+            os.symlink(src, dst)
+
+    vdf_text = None
+    for candidate in (os.path.join(src_steamapps, "libraryfolders.vdf"),
+                      os.path.join(steam_root, "config", "libraryfolders.vdf")):
+        if os.path.isfile(candidate):
+            try:
+                with open(candidate, encoding="utf-8", errors="replace") as f:
+                    vdf_text = f.read()
+                break
+            except OSError:
+                pass
+    if vdf_text is not None:
+        root_norm = os.path.abspath(steam_root).rstrip("/")
+
+        def translate_path(match):
+            prefix, raw, suffix = match.group(1), match.group(2), match.group(3)
+            unescaped = raw.replace("\\\\", "\\").rstrip("/\\")
+            if unescaped == root_norm:
+                win = "C:\\\\Program Files (x86)\\\\Steam"
+            elif unescaped.startswith("/"):
+                win = "Z:" + unescaped.replace("/", "\\\\")
+            else:
+                return match.group(0)
+            return prefix + win + suffix
+
+        translated = re.sub(r'("path"\s+")([^"]+)(")', translate_path, vdf_text, flags=re.IGNORECASE)
+        for out_path in (os.path.join(dst_steamapps, "libraryfolders.vdf"),
+                         os.path.join(dst_config, "libraryfolders.vdf")):
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(translated)
+
+
 def prepare_isolated_nosteam_prefix(steam_compatdata: str, nosteam_compatdata: str) -> None:
     save_subdirs = ("Documents", "Saved Games", "AppData/Local", "AppData/LocalLow", "AppData/Roaming")
     steam_pfx = os.path.join(steam_compatdata, "pfx")
@@ -956,6 +1023,11 @@ def main(argv):
     env.update(extra)
     if app is None and verb == VERB:
         env["DROIDDECK_DESKTOP_PROGRAM"] = program
+        if target.kind != "steam":
+            try:
+                expose_steam_for_desktop_exe(target.compatdata, root)
+            except Exception as exc:
+                say("desktop steam bridge skipped (%s)" % exc)
     say("%s with %s (%s), %s prefix %s%s" % (program, name, why, target.kind, target.compatdata,
                                               ", without the Steam client" if app is not None else ""))
     try:

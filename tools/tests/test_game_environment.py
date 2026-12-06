@@ -4216,3 +4216,24 @@ class GbeHealAndIsolationTest(unittest.TestCase):
             self.assertTrue((nosteam2 / "pfx/drive_c/users/steamuser/Documents").is_symlink())
             self.assertEqual((steam2 / "pfx/drive_c/users/steamuser/Documents/new.sav").read_text(), "nosteam-save")
             self.assertFalse((steam2 / "pfx/drive_c/users/steamuser/AppData/Roaming/GSE Saves").exists())
+
+    def test_expose_steam_for_desktop_exe(self):
+        proton_run = runpy.run_path(str(Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-proton-run"))
+        expose = proton_run["expose_steam_for_desktop_exe"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            steam_root = root / "Steam"
+            (steam_root / "steamapps/common/Romancing SaGa 2").mkdir(parents=True)
+            (steam_root / "steamapps/appmanifest_606370.acf").write_text('"AppState" { "appid" "606370" }\n')
+            (steam_root / "steamapps/libraryfolders.vdf").write_text(
+                '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"/mnt/droiddeck-sd"\n\t}\n}\n' % steam_root
+            )
+            compat = root / "compatdata/999999"
+            expose(str(compat), str(steam_root))
+            dst_steam = compat / "pfx/drive_c/Program Files (x86)/Steam"
+            self.assertTrue((dst_steam / "steamapps/common").is_symlink())
+            self.assertTrue((dst_steam / "steamapps/appmanifest_606370.acf").is_symlink())
+            vdf = (dst_steam / "steamapps/libraryfolders.vdf").read_text()
+            self.assertIn('C:\\\\Program Files (x86)\\\\Steam', vdf)
+            self.assertIn('Z:\\\\mnt\\\\droiddeck-sd', vdf)
+            self.assertEqual((dst_steam / "config/libraryfolders.vdf").read_text(), vdf)
