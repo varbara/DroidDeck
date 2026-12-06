@@ -78,6 +78,38 @@ def registered():
         return []
 
 
+def entry_body(appid, name):
+    safe = name.replace("\n", " ").strip() or str(appid)
+    return (
+        "[Desktop Entry]\nType=Application\nName=%s\nComment=Steam game %d - opens in Steam under gamescope\n"
+        "Exec=/usr/local/bin/droiddeck-steam-launch desktop %d\nIcon=%s\nTerminal=false\n"
+        "Categories=Game;\nX-DroidDeck-AppId=%d\n" % (safe, appid, appid, icon_for(appid), appid)
+    )
+
+
+def sync_desktop_shortcuts(wanted):
+    desktop = os.path.join(HOME, "Desktop")
+    os.makedirs(desktop, exist_ok=True)
+    for entry in os.listdir(desktop):
+        if not (entry.startswith(PREFIX) and entry.endswith(".desktop")):
+            continue
+        appid = entry[len(PREFIX):-len(".desktop")]
+        if not appid.isdigit() or int(appid) not in wanted:
+            os.unlink(os.path.join(desktop, entry))
+    for appid, name in wanted.items():
+        path = os.path.join(desktop, "%s%d.desktop" % (PREFIX, appid))
+        body = entry_body(appid, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if f.read() == body and (os.stat(path).st_mode & 0o777) == 0o755:
+                    continue
+        except OSError:
+            pass
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.chmod(path, 0o755)
+
+
 def write_entries():
     os.makedirs(APPS_DIR, exist_ok=True)
     wanted = {}
@@ -92,12 +124,7 @@ def write_entries():
             if not appid.isdigit() or int(appid) not in wanted:
                 os.unlink(os.path.join(APPS_DIR, entry))
     for appid, name in wanted.items():
-        safe = name.replace("\n", " ").strip() or str(appid)
-        body = (
-            "[Desktop Entry]\nType=Application\nName=%s\nComment=Steam game %d - opens in Steam under gamescope\n"
-            "Exec=/usr/local/bin/droiddeck-steam-launch desktop %d\nIcon=%s\nTerminal=false\n"
-            "Categories=Game;\nX-DroidDeck-AppId=%d\n" % (safe, appid, appid, icon_for(appid), appid)
-        )
+        body = entry_body(appid, name)
         path = os.path.join(APPS_DIR, "%s%d.desktop" % (PREFIX, appid))
         try:
             with open(path, encoding="utf-8") as f:
@@ -127,6 +154,7 @@ def link_libraries():
 
 def main():
     wanted = write_entries()
+    sync_desktop_shortcuts(wanted)
     link_libraries()
     print("droiddeck-desktop-games: %d entr%s of ours, %d the client's" % (
         len(wanted), "y" if len(wanted) == 1 else "ies", len(client_entries())))

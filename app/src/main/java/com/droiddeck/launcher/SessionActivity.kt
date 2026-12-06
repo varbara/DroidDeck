@@ -2820,27 +2820,48 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             Toast.makeText(this, R.string.session_no_logs, Toast.LENGTH_LONG).show()
             return
         }
-        if (com.droiddeck.launcher.session.EnhancedDiagnostics.isActive(this, folder)) {
-            SessionLogShare.prepareEnhanced(this, { folder }) { zips ->
-                if (zips.isEmpty()) {
-                    Toast.makeText(this, R.string.session_logs_archive_failed, Toast.LENGTH_LONG).show()
-                } else runCatching { shareEnhancedArchives(zips) }
-                    .onFailure {
-                        Log.w(TAG, "could not share current session logs", it)
-                        Toast.makeText(this, R.string.session_logs_share_failed, Toast.LENGTH_LONG).show()
+        val items = arrayOf(getString(R.string.share_logs_zip), getString(R.string.share_logs_github))
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.share_logs_title)
+            .setItems(items) { _, which ->
+                if (which == 1) {
+                    Thread({
+                        val intent = runCatching { com.droiddeck.launcher.session.GitHubCompat.buildLogIssueIntent(this, folder.name, null, folder) }
+                        runOnUiThread {
+                            intent.onSuccess {
+                                runCatching { startActivity(it) }
+                                Toast.makeText(this, R.string.github_opened_clipboard, Toast.LENGTH_LONG).show()
+                            }.onFailure { err ->
+                                Toast.makeText(this, err.message ?: "Failed", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }, "github-session-logs").start()
+                    return@setItems
+                }
+                if (com.droiddeck.launcher.session.EnhancedDiagnostics.isActive(this, folder)) {
+                    SessionLogShare.prepareEnhanced(this, { folder }) { zips ->
+                        if (zips.isEmpty()) {
+                            Toast.makeText(this, R.string.session_logs_archive_failed, Toast.LENGTH_LONG).show()
+                        } else runCatching { shareEnhancedArchives(zips) }
+                            .onFailure {
+                                Log.w(TAG, "could not share current session logs", it)
+                                Toast.makeText(this, R.string.session_logs_share_failed, Toast.LENGTH_LONG).show()
+                            }
                     }
-            }
-        } else SessionLogShare.prepare(this, { folder }) { zip ->
-            if (zip == null) {
-                Toast.makeText(this, R.string.session_logs_archive_failed, Toast.LENGTH_LONG).show()
-            } else {
-                runCatching { startActivity(SessionLogShare.shareIntent(this, zip)) }
-                    .onFailure {
-                        Log.w(TAG, "could not share current session logs", it)
-                        Toast.makeText(this, R.string.session_logs_share_failed, Toast.LENGTH_LONG).show()
+                } else SessionLogShare.prepare(this, { folder }) { zip ->
+                    if (zip == null) {
+                        Toast.makeText(this, R.string.session_logs_archive_failed, Toast.LENGTH_LONG).show()
+                    } else {
+                        runCatching { startActivity(SessionLogShare.shareIntent(this, zip)) }
+                            .onFailure {
+                                Log.w(TAG, "could not share current session logs", it)
+                                Toast.makeText(this, R.string.session_logs_share_failed, Toast.LENGTH_LONG).show()
+                            }
                     }
+                }
             }
-        }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun shareEnhancedArchives(zips: List<File>) {

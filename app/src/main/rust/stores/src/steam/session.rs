@@ -236,6 +236,10 @@ impl Session {
         self.runtime.core()
     }
 
+    pub fn cell_id(&self) -> u32 {
+        self.runtime.core().cell_id()
+    }
+
     fn proto_response<F>(&self, timeout: Duration, build: F) -> Option<(i32, Vec<u8>)>
     where
         F: FnOnce(&CMClientCore, u64) -> Option<OutboundProtoMessage>,
@@ -286,6 +290,12 @@ impl Session {
         rx.recv_timeout(timeout + Duration::from_secs(1))
             .ok()
             .flatten()
+    }
+
+    pub fn service_call(&self, method_name: &str, body: Vec<u8>) -> Option<(i32, Vec<u8>)> {
+        self.service_response(REQUEST_TIMEOUT, |core, job| {
+            core.build_authed_service_call(method_name, job, body)
+        })
     }
 
     pub fn pics_access_tokens(

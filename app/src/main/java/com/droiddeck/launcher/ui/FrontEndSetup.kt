@@ -927,7 +927,16 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     val wincompPicks = remember(wincompKey, wincompOpen) { wincompKey?.let { com.droiddeck.launcher.session.WinComponents.picks(context, it) }.orEmpty() }
     val steamScope = game?.let { com.droiddeck.launcher.session.NoSteamLaunch.scope(it) }
     val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && steamScope != null) { m ->
-        Box(m) { GameSettingsCard(host, game, steamScope) }
+        Box(m) {
+            GameSettingsCard(
+                host, game, steamScope,
+                onConfigExport = { a.onConfigExport(game) },
+                onConfigImport = { a.onConfigImport(game) },
+                onConfigFetchGitHub = { a.onConfigFetchGitHub(game) },
+                onConfigShareGitHub = { a.onConfigShareGitHub(game) },
+                onReportLogGitHub = { a.onReportLogGitHub(game) },
+            )
+        }
     } else null
     val frameGenMenuContent: @Composable () -> Unit = {
         FrameGenMenu(
@@ -1052,10 +1061,14 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     }
 }
 
-internal class GameSettingsState(private val appContext: android.content.Context, val scope: String) {
+internal class GameSettingsState(
+    private val appContext: android.content.Context,
+    val scope: String,
+    private val defaultNoSteam: Boolean = false,
+) {
     var config by mutableStateOf(runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull())
     var saving by mutableStateOf(false)
-    val noSteam: Boolean get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameNoSteam(it, scope) } == true
+    val noSteam: Boolean get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameNoSteam(it, scope, defaultNoSteam) } == true
 
     fun save(change: (android.content.Context) -> com.droiddeck.launcher.core.GameEnvironment.Config?) {
         if (saving) return
@@ -1073,22 +1086,47 @@ internal class GameSettingsState(private val appContext: android.content.Context
 }
 
 @Composable
-internal fun rememberGameSettings(scope: String): GameSettingsState {
+internal fun rememberGameSettings(scope: String, defaultNoSteam: Boolean = false): GameSettingsState {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    return remember(scope) { GameSettingsState(appContext, scope) }
+    return remember(scope, defaultNoSteam) { GameSettingsState(appContext, scope, defaultNoSteam) }
 }
 
 @Composable
-private fun GameSettingsCard(host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame, scope: String) {
-    val state = rememberGameSettings(scope)
+private fun GameSettingsCard(
+    host: MenuHost,
+    game: com.droiddeck.launcher.frontend.Library.SteamGame,
+    scope: String,
+    onConfigExport: (() -> Unit)? = null,
+    onConfigImport: (() -> Unit)? = null,
+    onConfigFetchGitHub: (() -> Unit)? = null,
+    onConfigShareGitHub: (() -> Unit)? = null,
+    onReportLogGitHub: (() -> Unit)? = null,
+) {
+    val state = rememberGameSettings(scope, com.droiddeck.launcher.session.NoSteamLaunch.defaultsToDirect(game))
     SettingCard(stringResource(R.string.game_settings_card), stringResource(if (state.noSteam) R.string.game_steam_without else R.string.game_steam_with), "card:$GAME_SETTINGS_MENU", Modifier.fillMaxSize()) {
         host.open = if (host.open == GAME_SETTINGS_MENU) null else GAME_SETTINGS_MENU
     }
-    GameSettingsMenus(host, game, state)
+    GameSettingsMenus(
+        host, game, state,
+        onConfigExport = onConfigExport,
+        onConfigImport = onConfigImport,
+        onConfigFetchGitHub = onConfigFetchGitHub,
+        onConfigShareGitHub = onConfigShareGitHub,
+        onReportLogGitHub = onReportLogGitHub,
+    )
 }
 
 @Composable
-internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame, state: GameSettingsState) {
+internal fun GameSettingsMenus(
+    host: MenuHost,
+    game: com.droiddeck.launcher.frontend.Library.SteamGame,
+    state: GameSettingsState,
+    onConfigExport: (() -> Unit)? = null,
+    onConfigImport: (() -> Unit)? = null,
+    onConfigFetchGitHub: (() -> Unit)? = null,
+    onConfigShareGitHub: (() -> Unit)? = null,
+    onReportLogGitHub: (() -> Unit)? = null,
+) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val colors = MaterialTheme.colorScheme
     val scope = state.scope
@@ -1116,6 +1154,13 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val resetDone = stringResource(R.string.comp_game_reset_done, game.name)
     val resKey = "game-settings-res"
     val resolution = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameResolution(it, scope) }
+    val langKey = "game-settings-lang"
+    val language = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameLanguage(it, scope) }
+    val exeKey = "game-settings-exe"
+    val gameExe = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameExe(it, scope) }
+    val gameFolder = game.gameFiles?.takeIf { it.isDirectory }
+    var pickingExe by remember(scope) { mutableStateOf(false) }
+    val defaultLanguage = com.droiddeck.launcher.session.SteamLanguage.forLocale(java.util.Locale.getDefault())
     val screen = remember { com.droiddeck.launcher.session.SessionDisplay.screenSize(com.droiddeck.launcher.session.SessionDisplay.panelSize(appContext)) }
     val matchScreen = stringResource(R.string.display_match_screen, screen.first, screen.second)
     val scaledLabels = com.droiddeck.launcher.core.GameResolution.scales.associateWith {
@@ -1134,6 +1179,14 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameResolution(it, scope, choice) }
     }
     var editResolution by remember(scope) { mutableStateOf(false) }
+    LaunchedEffect(host.open == key) {
+        if (host.open == key) {
+            val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull()
+            }
+            if (fresh != null) state.config = fresh
+        }
+    }
     AnchoredMenu(host.open == key, onDismiss = { if (host.open == key) host.open = null }, title = stringResource(R.string.game_settings_menu_title, game.name)) { first ->
         MenuItem(stringResource(R.string.game_no_steam_title), checked = noSteam, enabled = ready,
             detail = stringResource(R.string.game_no_steam_detail), focusRequester = first) {
@@ -1146,6 +1199,17 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
             trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
         ) { host.open = resKey }
         if (!launcher) {
+            if (gameFolder != null) MenuItem(
+                stringResource(R.string.game_exe_title), checked = gameExe != null, enabled = ready,
+                detail = gameExe ?: stringResource(R.string.game_exe_default),
+                trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+            ) { host.open = exeKey }
+            MenuItem(
+                stringResource(R.string.game_language_title), checked = false, enabled = ready,
+                detail = if (language == null) "$useDefault · ${com.droiddeck.launcher.session.SteamLanguage.label(defaultLanguage)}"
+                    else com.droiddeck.launcher.session.SteamLanguage.label(language),
+                trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+            ) { host.open = langKey }
             val chosen = com.droiddeck.launcher.core.FexPreset.all.firstOrNull { it.id == fex }
             MenuItem(
                 stringResource(R.string.fex_preset_title), checked = false, enabled = ready,
@@ -1165,6 +1229,41 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
                 },
                 trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
             ) { host.open = syncKey }
+        }
+        if (onConfigExport != null) {
+            MenuItem(stringResource(R.string.game_config_export), checked = false, enabled = ready,
+                detail = stringResource(R.string.game_config_export_detail)) {
+                host.open = null
+                onConfigExport()
+            }
+        }
+        if (onConfigImport != null) {
+            MenuItem(stringResource(R.string.game_config_import), checked = false, enabled = ready,
+                detail = stringResource(R.string.game_config_import_detail)) {
+                host.open = null
+                onConfigImport()
+            }
+        }
+        if (onConfigFetchGitHub != null) {
+            MenuItem(stringResource(R.string.game_config_community_load), checked = false, enabled = ready,
+                detail = stringResource(R.string.game_config_community_load_detail)) {
+                host.open = null
+                onConfigFetchGitHub()
+            }
+        }
+        if (onConfigShareGitHub != null) {
+            MenuItem(stringResource(R.string.game_config_share_github), checked = false, enabled = ready,
+                detail = stringResource(R.string.game_config_share_github_detail)) {
+                host.open = null
+                onConfigShareGitHub()
+            }
+        }
+        if (onReportLogGitHub != null) {
+            MenuItem(stringResource(R.string.game_log_report_github), checked = false, enabled = ready,
+                detail = stringResource(R.string.game_log_report_github_detail)) {
+                host.open = null
+                onReportLogGitHub()
+            }
         }
         MenuItem(stringResource(R.string.game_settings_default), checked = false, enabled = ready,
             detail = stringResource(R.string.game_settings_default_detail)) {
@@ -1220,6 +1319,49 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         },
         onDismiss = { editResolution = false },
     )
+    AnchoredMenu(host.open == exeKey, onDismiss = { if (host.open == exeKey) host.open = null }, title = stringResource(R.string.game_exe_title)) { first ->
+        MenuItem(stringResource(R.string.game_exe_default), checked = gameExe == null, enabled = ready, focusRequester = first) {
+            host.open = key
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameExe(it, scope, null) }
+        }
+        if (gameExe != null) {
+            MenuItem(gameExe, checked = true, enabled = false) {}
+        }
+        if (gameFolder != null) {
+            MenuItem(stringResource(R.string.game_exe_browse), checked = false, enabled = ready) {
+                host.open = null
+                pickingExe = true
+            }
+        }
+    }
+    if (pickingExe && gameFolder != null) {
+        ExePickerDialog(
+            title = stringResource(R.string.game_exe_pick_title, game.name),
+            start = gameFolder,
+            lockedRoot = gameFolder,
+            onDismiss = { pickingExe = false },
+            onPick = { picked ->
+                pickingExe = false
+                val rel = runCatching { picked.relativeTo(gameFolder).path.replace(java.io.File.separatorChar, '/') }.getOrNull()
+                if (!rel.isNullOrBlank()) {
+                    save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameExe(it, scope, rel) }
+                }
+            },
+        )
+    }
+    AnchoredMenu(host.open == langKey, onDismiss = { if (host.open == langKey) host.open = null }, title = stringResource(R.string.game_language_title)) { first ->
+        MenuItem(useDefault, checked = language == null, enabled = ready,
+            detail = com.droiddeck.launcher.session.SteamLanguage.label(defaultLanguage), focusRequester = first) {
+            host.open = key
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameLanguage(it, scope, null) }
+        }
+        com.droiddeck.launcher.session.SteamLanguage.options.forEach { (code, label) ->
+            MenuItem(label, checked = language == code, enabled = ready) {
+                host.open = key
+                save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameLanguage(it, scope, code) }
+            }
+        }
+    }
     AnchoredMenu(host.open == fexKey, onDismiss = { if (host.open == fexKey) host.open = null }, title = stringResource(R.string.fex_preset_title)) { first ->
         MenuItem(useDefault, checked = fex == null, enabled = ready, detail = stringResource(generalFex.label), focusRequester = first) {
             host.open = key

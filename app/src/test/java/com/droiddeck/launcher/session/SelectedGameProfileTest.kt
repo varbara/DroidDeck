@@ -82,7 +82,7 @@ class SelectedGameProfileTest {
 
         val off = GameEnvironment.withGameNoSteam(environment, game.profileKey, false)
         assertFalse(resolve(environment = off)!!.startWithoutSteam)
-        assertEquals(emptyMap<String, Map<String, String?>>(), off.games)
+        assertEquals(mapOf(game.profileKey to mapOf(GameEnvironment.NO_STEAM to "0")), off.games)
     }
 
     @Test fun unknownSelectedAppIsIgnored() {
@@ -115,6 +115,15 @@ class SelectedGameProfileTest {
         assertEquals(ProfileValue("", false), resolve(environment = defaults)!!.fexPreset)
         val inherited = GameEnvironment.withGameFexPreset(defaults, game.profileKey, null)
         assertEquals(ProfileValue("PERFORMANCE_TSO", true), resolve(environment = inherited)!!.fexPreset)
+    }
+
+    @Test fun gameLanguageMakesProfileCustomWithoutEnvironmentOverride() {
+        val environment = GameEnvironment.withGameLanguage(GameEnvironment.Config(), game.profileKey, "thai")
+        val profile = resolve(environment = environment)
+
+        assertEquals("thai", profile!!.language)
+        assertEquals(0, profile.environmentOverrides)
+        assertTrue(profile.hasOverrides)
     }
 
     @Test fun frameGenOverrideMakesProfileCustom() {

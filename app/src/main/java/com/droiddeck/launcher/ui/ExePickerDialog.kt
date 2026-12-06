@@ -32,10 +32,13 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,6 +53,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,7 +63,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.files.AllFilesAccess
+import com.droiddeck.launcher.files.OutlinedAlertDialog
 import com.droiddeck.launcher.files.StorageRoot
 import com.droiddeck.launcher.files.StorageRoots
 import com.droiddeck.launcher.stores.formatBytes
@@ -100,7 +108,7 @@ internal fun pickListing(dir: File, kind: PickKind, showHidden: Boolean = false)
 
 @Composable
 internal fun ExePickerDialog(
-    title: String, kind: PickKind = PickKind.EXE, start: File? = null,
+    title: String, kind: PickKind = PickKind.EXE, start: File? = null, lockedRoot: File? = null,
     onAddAll: ((File, Boolean) -> Unit)? = null, onPick: (File) -> Unit, onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -110,15 +118,59 @@ internal fun ExePickerDialog(
     var showHidden by remember { mutableStateOf(prefs.getBoolean("show_hidden", false)) }
     val shown = rememberShown(onDismiss)
     val close = { shown.targetState = false }
-    val volumes = remember { pickVolumes(ctx) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var accessMissing by remember { mutableStateOf(AllFilesAccess.missing()) }
+    var showAccessDialog by remember { mutableStateOf(accessMissing) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val missing = AllFilesAccess.missing()
+                if (missing != accessMissing) {
+                    accessMissing = missing
+                    if (!missing) showAccessDialog = false
+                }
+                refreshTick++
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    if (showAccessDialog && accessMissing) {
+        OutlinedAlertDialog(
+            onDismissRequest = { showAccessDialog = false },
+            title = { Text(stringResource(R.string.all_files_access_title)) },
+            text = { Text(stringResource(R.string.all_files_access_picker_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showAccessDialog = false
+                    AllFilesAccess.open(ctx)
+                }) { Text(stringResource(R.string.upd_open_settings)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAccessDialog = false }) { Text(stringResource(R.string.all_files_access_continue)) }
+            },
+        )
+    }
+    val volumes = remember(refreshTick, lockedRoot) {
+        if (lockedRoot != null && lockedRoot.isDirectory) listOf(PickVolume(lockedRoot, lockedRoot.name, removable = false))
+        else pickVolumes(ctx)
+    }
     fun volumeOf(d: File) = volumes.filter { d.path == it.root.path || d.path.startsWith(it.root.path + "/") }.maxByOrNull { it.root.path.length }
-    var dir by remember { mutableStateOf(start?.takeIf { it.isDirectory && volumeOf(it) != null }) }
+    var dir by remember { mutableStateOf((start ?: lockedRoot)?.takeIf { it.isDirectory && volumeOf(it) != null }) }
     val volume = dir?.let { volumeOf(it) }
-    val up = { dir = dir?.let { d -> if (volume == null || d.path == volume.root.path) null else d.parentFile } }
-    val back = { if (dir == null) close() else up() }
+    val up = {
+        dir = dir?.let { d ->
+            if (volume == null || d.path == volume.root.path) {
+                if (lockedRoot != null) null else null
+            } else d.parentFile
+        }
+        Unit
+    }
+    val back = { if (dir == null || (lockedRoot != null && dir?.path == lockedRoot.path)) close() else up() }
     val first = remember(dir) { FocusRequester() }
     LaunchedEffect(dir) { focusWithinFrames({ false }) { first } }
-    val listing = remember(dir, showHidden) { dir?.let { pickListing(it, kind, showHidden) } }
+    val listing = remember(dir, showHidden, refreshTick) { dir?.let { pickListing(it, kind, showHidden) } }
     var locked by remember { mutableStateOf<Dp?>(null) }
     AppDialog(
         shown, close, "filePicker", wide = false, maxWidth = 520.dp, width = locked, fitContent = locked == null, back = back,
@@ -144,6 +196,10 @@ internal fun ExePickerDialog(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState()).padding(top = 4.dp),
             ) {
+                if (accessMissing) {
+                    PickerRow(Icons.Outlined.Folder, stringResource(R.string.all_files_access_banner),
+                        stringResource(R.string.upd_open_settings), accent = true) { AllFilesAccess.open(ctx) }
+                }
                 if (dir == null) {
                     volumes.forEachIndexed { i, v ->
                         key(v.root.path) {
@@ -153,7 +209,9 @@ internal fun ExePickerDialog(
                     }
                 } else {
                     val shownListing = listing ?: PickListing(emptyList(), emptyList())
-                    PickerRow(Icons.AutoMirrored.Outlined.ArrowBack, "..", null, focus = first, onClick = up)
+                    if (lockedRoot == null || dir?.path != lockedRoot.path) {
+                        PickerRow(Icons.AutoMirrored.Outlined.ArrowBack, "..", null, focus = first, onClick = up)
+                    }
                     if (onAddAll != null && shownListing.folders.any { it.readable }) {
                         PickerRow(Icons.Filled.Add, stringResource(R.string.games_add_all), null, accent = true) { onAddAll(dir!!, showHidden); close() }
                     }

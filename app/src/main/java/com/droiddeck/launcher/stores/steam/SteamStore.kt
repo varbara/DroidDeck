@@ -303,6 +303,7 @@ internal object SteamStore {
                 }
             }.getOrElse { SteamEngine.failure(it.javaClass.simpleName) } } finally { DownloadQueue.releaseRemoval(key) }
             val ok = answer.optBoolean("ok")
+            if (ok) cleanupGameProfile(app, appId)
             StoresState.logLine(if (ok) "Steam: uninstalled $appId" else "Steam: uninstall of $appId failed: ${answer.optString("error")}")
             StoresState.post {
                 StoresState.uninstalling.remove(key)
@@ -311,6 +312,35 @@ internal object SteamStore {
                 onDone()
             }
         }, "steam-uninstall").start()
+    }
+
+    private fun cleanupGameProfile(context: Context, appId: Int) {
+        val scope = appId.toString()
+        runCatching { com.droiddeck.launcher.session.GameProfileManager.reset(context, scope) }
+            .onFailure { Log.w(TAG, "Steam uninstall profile reset failed for $scope: ${it.message}") }
+        runCatching { com.droiddeck.launcher.gpu.FrameGen.clearGame(context, scope) }
+        runCatching {
+            val nosteamDirs = buildList {
+                add(File(SteamClient.root(context, SteamClient.activeArch(context)), "steamapps/compatdata/$appId-nosteam"))
+                SteamClient.libraries(context).forEach { lib ->
+                    add(File(lib.host, "steamapps/compatdata/$appId-nosteam"))
+                }
+            }
+            for (dir in nosteamDirs.distinctBy { it.absolutePath }) {
+                if (dir.exists()) deleteWithoutFollowingSymlinks(dir)
+            }
+        }.onFailure { Log.w(TAG, "Steam uninstall nosteam cleanup failed for $appId: ${it.message}") }
+    }
+
+    private fun deleteWithoutFollowingSymlinks(file: File) {
+        if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+            file.delete()
+            return
+        }
+        if (file.isDirectory) {
+            file.listFiles()?.forEach(::deleteWithoutFollowingSymlinks)
+        }
+        file.delete()
     }
 
     private fun canonical(file: File): String = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)

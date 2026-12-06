@@ -1943,8 +1943,17 @@ def x64_repoint(steam_root, tool, live=False):
     return moved
 
 
+def valve_proton_installed(steam_root):
+    tokens = app_manifest(steam_root, PROTON_ARM64_APPID)
+    if tokens is not None and (manifest_flags(tokens) & FULLY_INSTALLED):
+        return True
+    return find_source(steam_root, runnable=True) is not None
+
+
 def main():
     steam_root = sys.argv[1]
+    if "--valve-proton-installed" in sys.argv[2:]:
+        sys.exit(0 if valve_proton_installed(steam_root) else 1)
     if "--valve-proton-needed" in sys.argv[2:]:
         sys.exit(0 if valve_proton_needed(steam_root) else 1)
     if "--seed-arm64-tools" in sys.argv[2:]:

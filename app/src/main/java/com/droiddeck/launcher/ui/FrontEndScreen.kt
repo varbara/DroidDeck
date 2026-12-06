@@ -253,6 +253,11 @@ class FrontEndActions(
     val onGameComponents: (Library.SteamGame) -> Unit = { onComponents(true) },
     val onComponentsTab: (String) -> Unit = {},
     val onSaveImport: (Library.SteamGame) -> Unit = {},
+    val onConfigExport: (Library.SteamGame) -> Unit = {},
+    val onConfigImport: (Library.SteamGame) -> Unit = {},
+    val onConfigFetchGitHub: (Library.SteamGame) -> Unit = {},
+    val onConfigShareGitHub: (Library.SteamGame) -> Unit = {},
+    val onReportLogGitHub: (Library.SteamGame) -> Unit = {},
     val onAddonImport: (Library.SteamGame, com.droiddeck.launcher.runtime.WowAddons.Target) -> Unit = { _, _ -> },
     val onAddonDelete: (com.droiddeck.launcher.runtime.WowAddons.Target, String) -> Unit = { _, _ -> },
     val onSaveExport: (Library.SteamGame, com.droiddeck.launcher.session.GameSaves.Layout) -> Unit = { _, _ -> },
@@ -333,6 +338,7 @@ class FrontEndActions(
     val onSetPhantomProcessLimit: (Boolean, (String?) -> Unit) -> Unit,
     val onCopyPhantomCommand: (Boolean) -> Unit = {},
     val onDismissPhantomGate: () -> Unit = {},
+    val onSkipPhantomGate: () -> Unit = {},
     val onStartWirelessAdbPairing: (Boolean) -> Unit = {},
     val onStartPairingGuide: (Int?, Boolean) -> Boolean = { _, _ -> false },
     val onShowPhantomGate: () -> Unit = {},
@@ -905,6 +911,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                     applyingSavedPairing = applyingSavedPairing,
                     onFixWithWirelessDebugging = fixPhantomLimit,
                     onCopyCommand = { a.onCopyPhantomCommand(false) },
+                    onSkipPhantomGate = a.onSkipPhantomGate,
                 )
             }
         }

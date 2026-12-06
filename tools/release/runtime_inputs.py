@@ -108,6 +108,10 @@ def required():
     paths += ['assets/linuxfs/i386/libfaultreport.so']
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-msitools/' + name for name in
               ['msiinfo', 'cabextract', '7z', '7z.so', 'libmsi-1.0.so.0', 'libgsf-1.so.114', 'libgcab-1.0.so.0']]
+    paths += ['assets/linuxfs/usr/local/lib/droiddeck-emu/gbe/' + name for name in
+              ['steamclient.dll', 'steamclient64.dll', 'steamclient_loader_x86.exe', 'steamclient_loader_x64.exe',
+               'GameOverlayRenderer.dll', 'GameOverlayRenderer64.dll',
+               'extra_dlls/steamclient_extra_x86.dll', 'extra_dlls/steamclient_extra_x64.dll']]
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-xclipse/' + name for name in
               ['libVkLayer_droiddeck_xclipse.so', 'VkLayer_droiddeck_xclipse.json']]
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-lse/liblse_emu.so']
@@ -244,10 +248,13 @@ def pack_digests(root, name):
     return digests
 
 
+BUNDLED_WINDOWS_PREFIXES = ('assets/linuxfs/usr/local/lib/droiddeck-emu/gbe/',)
+
+
 def windows_binaries(package):
     found = []
     for info in package.infolist():
-        if info.is_dir():
+        if info.is_dir() or info.filename.startswith(BUNDLED_WINDOWS_PREFIXES):
             continue
         with package.open(info) as entry:
             if entry.read(2) == b'MZ':

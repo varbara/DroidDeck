@@ -20,8 +20,11 @@ object NoSteamLaunch {
         else -> null
     }?.takeIf { it.isNotEmpty() && GameEnvironment.validScope(it) }
 
+    /** Installed Steam titles launch through Steam unless the game has Start without Steam enabled. */
+    fun defaultsToDirect(game: Library.SteamGame): Boolean = false
+
     fun enabled(config: GameEnvironment.Config, game: Library.SteamGame): Boolean =
-        scope(game)?.let { GameEnvironment.gameNoSteam(config, it) } == true
+        scope(game)?.let { GameEnvironment.gameNoSteam(config, it, defaultsToDirect(game)) } == true
 
     fun enabled(context: Context, game: Library.SteamGame): Boolean =
         scope(game) != null && runCatching { enabled(GameEnvironmentStore.read(context), game) }.getOrDefault(false)

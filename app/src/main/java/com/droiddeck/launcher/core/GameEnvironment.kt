@@ -42,12 +42,34 @@ object GameEnvironment {
 
     const val NO_STEAM = "DROIDDECK_NO_STEAM"
 
-    fun gameNoSteam(config: Config, scope: String): Boolean =
-        scope.isNotEmpty() && config.games[scope]?.get(NO_STEAM)?.lowercase() in setOf("1", "on", "true", "yes")
+    fun gameNoSteam(config: Config, scope: String, default: Boolean = false): Boolean {
+        if (scope.isEmpty()) return false
+        val value = config.games[scope]?.get(NO_STEAM) ?: return default
+        return value.lowercase() in setOf("1", "on", "true", "yes")
+    }
 
     fun withGameNoSteam(config: Config, scope: String, on: Boolean): Config {
         require(scope.isNotEmpty() && validScope(scope))
-        return withScopeValue(config, scope, NO_STEAM, if (on) "1" else null)
+        return withScopeValue(config, scope, NO_STEAM, if (on) "1" else "0")
+    }
+
+    const val GAME_LANGUAGE = "DROIDDECK_GAME_LANGUAGE"
+
+    val steamLanguages: Set<String> = setOf(
+        "arabic", "bulgarian", "schinese", "tchinese", "czech", "danish", "dutch", "english",
+        "finnish", "french", "german", "greek", "hungarian", "indonesian", "italian", "japanese",
+        "koreana", "norwegian", "polish", "portuguese", "brazilian", "romanian", "russian",
+        "spanish", "latam", "swedish", "thai", "turkish", "ukrainian", "vietnamese", "malay",
+    )
+
+    fun gameLanguage(config: Config, scope: String): String? =
+        if (scope.isEmpty()) null
+        else config.games[scope]?.get(GAME_LANGUAGE)?.trim()?.lowercase()?.takeIf { it in steamLanguages }
+
+    fun withGameLanguage(config: Config, scope: String, language: String?): Config {
+        require(scope.isNotEmpty() && validScope(scope))
+        val normalized = language?.trim()?.lowercase()?.takeIf { it in steamLanguages }
+        return withScopeValue(config, scope, GAME_LANGUAGE, normalized)
     }
 
     const val GAME_RESOLUTION = "DROIDDECK_GAME_RESOLUTION"
@@ -58,6 +80,22 @@ object GameEnvironment {
     fun withGameResolution(config: Config, scope: String, choice: GameResolution.Choice?): Config {
         require(scope.isNotEmpty() && validScope(scope))
         return withScopeValue(config, scope, GAME_RESOLUTION, choice?.let(GameResolution::format))
+    }
+
+    const val GAME_EXE = "DROIDDECK_GAME_EXE"
+
+    fun gameExe(config: Config, scope: String): String? =
+        if (scope.isEmpty()) null
+        else config.games[scope]?.get(GAME_EXE)?.trim()?.replace('\\', '/')?.takeIf {
+            it.isNotEmpty() && !it.startsWith("/") && ".." !in it.split('/')
+        }
+
+    fun withGameExe(config: Config, scope: String, exe: String?): Config {
+        require(scope.isNotEmpty() && validScope(scope))
+        val normalized = exe?.trim()?.replace('\\', '/')?.trimStart('/')?.takeIf {
+            it.isNotEmpty() && ".." !in it.split('/')
+        }
+        return withScopeValue(config, scope, GAME_EXE, normalized)
     }
 
     fun effective(config: Config, preset: String, scope: String, forceSsbs: Boolean = false): Map<String, String?> =

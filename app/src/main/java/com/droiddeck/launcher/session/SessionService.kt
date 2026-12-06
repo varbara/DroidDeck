@@ -2413,6 +2413,14 @@ class SessionService : Service() {
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             ended to SessionState.steamClientArch
         }
+        if (SessionState.mode == MODE_RUN && SessionState.program == NoSteamLaunch.PROTON_RUN) {
+            val args = SessionState.programArgs
+            val index = args.indexOf("--app")
+            val appId = if (index >= 0) args.getOrNull(index + 1)?.toIntOrNull() else null
+            if (appId != null && appId > 0) {
+                Thread({ com.droiddeck.launcher.stores.steam.SteamCloudSync.syncAfterExit(applicationContext, appId) }, "steam-cloud-up").start()
+            }
+        }
         SessionState.micAvailable = false
         SessionState.micEnabled = false
         xrActivityVisible = false

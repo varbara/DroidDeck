@@ -51,6 +51,7 @@ fun PhantomProcessGatePage(
     onOpenDeveloperOptions: () -> Unit,
     onFixWithWirelessDebugging: () -> Unit,
     onCopyCommand: () -> Unit,
+    onSkipPhantomGate: () -> Unit = {},
 ) {
     BackHandler(onBack = onDismiss)
     val context = LocalContext.current
@@ -78,8 +79,9 @@ fun PhantomProcessGatePage(
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val wide = maxWidth >= 620.dp
                 val fix: @Composable ColumnScope.() -> Unit = {
-                    if (sideQuest) SideQuestGroup(compact, onCopyCommand)
+                    if (sideQuest) SideQuestGroup(compact, onCopyCommand, onSkipPhantomGate)
                     else FixGroup(hasToggle, stage, environment, compact, applyingSavedPairing, onOpenDeveloperOptions, onFixWithWirelessDebugging,
+                        onSkip = onSkipPhantomGate,
                         onCancel = { WirelessAdbPairingService.cancel(context) })
                 }
                 val side: @Composable ColumnScope.() -> Unit = {
@@ -125,6 +127,7 @@ private fun FixGroup(
     applyingSavedPairing: Boolean,
     onOpenDeveloperOptions: () -> Unit,
     onFixWithWirelessDebugging: () -> Unit,
+    onSkip: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val pairing = stage is Stage.Waiting || stage is Stage.CodeNeeded || stage is Stage.Working
@@ -159,6 +162,9 @@ private fun FixGroup(
                 if (!environment.onWifi) {
                     Body(stringResource(R.string.gate_needs_wifi), warn = true)
                 }
+            }
+            if (!pairing && !applyingSavedPairing) {
+                SecondaryButton(stringResource(R.string.phantom_gate_skip), compact = compact, onClick = onSkip)
             }
         }
     }
@@ -246,7 +252,7 @@ private fun OtherWays(
 }
 
 @Composable
-private fun SideQuestGroup(compact: Boolean, onCopyCommand: () -> Unit) {
+private fun SideQuestGroup(compact: Boolean, onCopyCommand: () -> Unit, onSkip: () -> Unit) {
     SettingsGroup(stringResource(R.string.gate_sidequest), compact = compact) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(if (compact) 10.dp else 14.dp),
@@ -255,6 +261,7 @@ private fun SideQuestGroup(compact: Boolean, onCopyCommand: () -> Unit) {
             Body(stringResource(R.string.gate_sidequest_steps))
             AdbCommand()
             PrimaryButton(stringResource(R.string.gate_copy_command), compact = compact, onClick = onCopyCommand)
+            SecondaryButton(stringResource(R.string.phantom_gate_skip), compact = compact, onClick = onSkip)
         }
     }
 }

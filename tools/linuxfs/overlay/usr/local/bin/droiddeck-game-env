@@ -6,6 +6,7 @@ import os
 import platform
 import re
 import runpy
+import shutil
 import signal
 import stat
 import struct
@@ -1712,6 +1713,265 @@ def game_logs(command, env, app_id, now=None):
     return result
 
 
+STEAM_LANGUAGES = {
+    "english", "german", "french", "italian", "koreana", "spanish", "schinese", "tchinese",
+    "russian", "thai", "japanese", "portuguese", "polish", "danish", "dutch", "finnish",
+    "norwegian", "swedish", "hungarian", "czech", "romanian", "turkish", "brazilian", "bulgarian",
+    "greek", "arabic", "ukrainian", "latam", "vietnamese", "indonesian", "malay",
+}
+GBE_MARKERS = ("dd-gbe", "droiddeck-emu", "steamclient_loader")
+
+
+def _has_gbe_marker(text):
+    low = text.lower()
+    return any(marker in low for marker in GBE_MARKERS)
+
+
+def _atomic_write_text(path, text):
+    tmp = "%s.dd-%d" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as out:
+        out.write(text)
+    os.replace(tmp, path)
+
+
+def _split_wine_reg_sections(text):
+    lines = text.splitlines(keepends=True)
+    preamble = []
+    sections = []
+    current_header = None
+    current_lines = []
+    for line in lines:
+        if line.startswith("[") and "]" in line:
+            if current_header is not None:
+                sections.append((current_header, current_lines))
+            current_header = line[:line.index("]") + 1]
+            current_lines = [line]
+        elif current_header is None:
+            preamble.append(line)
+        else:
+            current_lines.append(line)
+    if current_header is not None:
+        sections.append((current_header, current_lines))
+    return preamble, sections
+
+
+def _is_corrupted_reg_value(block_text):
+    low = block_text.lower()
+    return _has_gbe_marker(low) or "hex(1):" in low or '=""' in low or "@=\"\"" in low
+
+
+def _consume_reg_entry(lines, index):
+    entry = [lines[index]]
+    while entry[-1].rstrip("\r\n").endswith("\\") and index + 1 < len(lines):
+        index += 1
+        entry.append(lines[index])
+    return entry, index + 1
+
+
+def _scrub_gbe_wine_reg(reg_path, is_system=False):
+    if not os.path.isfile(reg_path):
+        return False
+    try:
+        with open(reg_path, encoding="utf-8", errors="replace") as f:
+            original = f.read()
+    except OSError:
+        return False
+    preamble, sections = _split_wine_reg_sections(original)
+    out = list(preamble)
+    changed = False
+    if is_system:
+        steam_path_line = '"SteamPath"="C:\\\\Program Files (x86)\\\\Steam"\n'
+        steam_exe_line = '"SteamExe"="C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe"\n'
+    else:
+        steam_path_line = '"SteamPath"="c:/program files (x86)/steam"\n'
+        steam_exe_line = '"SteamExe"="c:/program files (x86)/steam/steam.exe"\n'
+    install_path_line = '"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"\n'
+    universe_line = '"Universe"="Public"\n'
+    command_default_line = '@="\\"C:\\\\\\\\windows\\\\\\\\system32\\\\\\\\steam.exe\\" \\"%1\\""\n'
+
+    for header, lines in sections:
+        key = header[1:-1].lower()
+        joined = "".join(lines)
+        if key == r"software\\valve\\steam\\activeprocess":
+            if _has_gbe_marker(joined) or "hex(1):" in joined.lower() or "=hex(" in joined.lower():
+                changed = True
+                continue
+            out.extend(lines)
+            continue
+        if key in (r"software\\classes\\steam", r"software\\classes\\steam\\shell\\open\\command"):
+            if _has_gbe_marker(joined) or "hex(1):" in joined.lower() or (
+                key.endswith("command") and ('@=""' in joined or "=hex(" in joined.lower())
+            ):
+                changed = True
+                if key.endswith("command"):
+                    out.extend([lines[0], command_default_line, "\n"])
+                continue
+            out.extend(lines)
+            continue
+        if key in (r"software\\valve\\steam", r"software\\wow6432node\\valve\\steam"):
+            rebuilt = [lines[0]]
+            i = 1
+            while i < len(lines):
+                entry, next_i = _consume_reg_entry(lines, i)
+                entry_text = "".join(entry)
+                low = entry[0].lstrip().lower()
+                i = next_i
+                if low.startswith('"steamexe"=') and _is_corrupted_reg_value(entry_text):
+                    if entry != [steam_exe_line]:
+                        changed = True
+                    rebuilt.append(steam_exe_line)
+                elif low.startswith('"steampath"=') and _is_corrupted_reg_value(entry_text):
+                    if entry != [steam_path_line]:
+                        changed = True
+                    rebuilt.append(steam_path_line)
+                elif low.startswith('"installpath"=') and _is_corrupted_reg_value(entry_text):
+                    if entry != [install_path_line]:
+                        changed = True
+                    rebuilt.append(install_path_line)
+                elif low.startswith('"universe"=') and _is_corrupted_reg_value(entry_text):
+                    if entry != [universe_line]:
+                        changed = True
+                    rebuilt.append(universe_line)
+                elif low.startswith('"sourcemodinstallpath"=') and _is_corrupted_reg_value(entry_text):
+                    changed = True
+                elif (low.startswith('"runningappid"=') or (is_system and low.startswith('"steampid"='))) and _is_corrupted_reg_value(entry_text):
+                    changed = True
+                else:
+                    rebuilt.extend(entry)
+            out.extend(rebuilt)
+            continue
+        out.extend(lines)
+    if changed:
+        _atomic_write_text(reg_path, "".join(out))
+    return changed
+
+
+def heal_after_gbe(prefix, env, command):
+    if env.get("PROTON_DISABLE_LSTEAMCLIENT") == "1":
+        return
+    exe_dir = os.path.dirname(command[2]) if len(command) > 2 and os.path.isabs(command[2]) else None
+    seen = set()
+    for base in (env.get("STEAM_COMPAT_INSTALL_PATH"), exe_dir):
+        if not base or not os.path.isdir(base):
+            continue
+        real = os.path.realpath(base)
+        if real in seen:
+            continue
+        seen.add(real)
+        base_depth = real.rstrip(os.sep).count(os.sep)
+        for dirpath, dirnames, filenames in os.walk(real):
+            if dirpath.rstrip(os.sep).count(os.sep) - base_depth >= 4:
+                dirnames[:] = []
+            else:
+                dirnames[:] = [d for d in dirnames if d.lower() not in ("compatdata", "pfx", ".git")]
+            in_steam_common = "/steamapps/common/" in (dirpath.replace("\\", "/") + "/")
+            for name in filenames:
+                low = name.lower()
+                if low in ("steam_api.dll.dd-orig", "steam_api64.dll.dd-orig"):
+                    src = os.path.join(dirpath, name)
+                    os.replace(src, src[:-len(".dd-orig")])
+                elif in_steam_common and low == "steam_appid.txt":
+                    appid_path = os.path.join(dirpath, name)
+                    try:
+                        with open(appid_path, encoding="utf-8", errors="replace") as f:
+                            body = f.read().strip()
+                        if body.isdigit():
+                            os.unlink(appid_path)
+                            print("droiddeck-game-env: removed stale %s before Steam launch" % appid_path, file=sys.stderr)
+                    except OSError:
+                        pass
+    gbe_dir_removed = False
+    dd_gbe_dir = os.path.join(prefix, "dd-gbe")
+    if os.path.isdir(dd_gbe_dir):
+        shutil.rmtree(dd_gbe_dir, ignore_errors=True)
+        gbe_dir_removed = True
+    user_cleaned = _scrub_gbe_wine_reg(os.path.join(prefix, "pfx", "user.reg"), is_system=False)
+    sys_cleaned = _scrub_gbe_wine_reg(os.path.join(prefix, "pfx", "system.reg"), is_system=True)
+    if gbe_dir_removed or user_cleaned or sys_cleaned:
+        version_file = os.path.join(prefix, "version")
+        try:
+            if os.path.isfile(version_file):
+                os.unlink(version_file)
+        except OSError:
+            pass
+        print("droiddeck-game-env: healed GBE-polluted Steam prefix in %s (triggering Proton prefix refresh)" % prefix, file=sys.stderr)
+
+
+def apply_game_exe_override(command, env):
+    if len(command) <= 2 or command[1] != "waitforexitandrun":
+        return command
+    prog = command[2]
+    low = prog.lower()
+    if low.endswith("steamclient_loader_x64.exe") or low.endswith("steamclient_loader_x86.exe"):
+        return command
+    raw = (env.get("DROIDDECK_GAME_EXE") or "").strip()
+    rel = raw.replace("\\", "/").lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        return command
+    base = env.get("STEAM_COMPAT_INSTALL_PATH") or (os.path.dirname(prog) if os.path.isabs(prog) else "")
+    if not base or not os.path.isdir(base):
+        return command
+    candidate = os.path.abspath(os.path.join(base, rel))
+    try:
+        if os.path.commonpath([os.path.abspath(base), candidate]) != os.path.abspath(base):
+            return command
+    except ValueError:
+        return command
+    if not os.path.isfile(candidate):
+        return command
+    updated = list(command)
+    updated[2] = candidate
+    try:
+        os.chdir(os.path.dirname(candidate))
+    except OSError:
+        pass
+    print("droiddeck-game-env: executable override -> %s" % candidate, file=sys.stderr)
+    return updated
+
+
+def apply_game_language(prefix, app_id, env):
+    lang = (env.get("DROIDDECK_GAME_LANGUAGE") or "").strip().lower()
+    if lang not in STEAM_LANGUAGES:
+        return
+    user_reg = os.path.join(prefix, "pfx", "user.reg")
+    if os.path.isfile(user_reg):
+        try:
+            with open(user_reg, encoding="utf-8", errors="replace") as f:
+                original = f.read()
+            preamble, sections = _split_wine_reg_sections(original)
+            out = list(preamble)
+            found_section = False
+            changed = False
+            desired = '"Language"="%s"\n' % lang
+            for header, lines in sections:
+                if header[1:-1].lower() == r"software\\valve\\steam":
+                    found_section = True
+                    rebuilt = [lines[0]]
+                    replaced = False
+                    for line in lines[1:]:
+                        if line.lstrip().lower().startswith('"language"='):
+                            if line != desired:
+                                changed = True
+                            if not replaced:
+                                rebuilt.append(desired)
+                                replaced = True
+                        else:
+                            rebuilt.append(line)
+                    if not replaced:
+                        insert_at = len(rebuilt)
+                        while insert_at > 1 and rebuilt[insert_at - 1].strip() == "":
+                            insert_at -= 1
+                        rebuilt.insert(insert_at, desired)
+                        changed = True
+                    out.extend(rebuilt)
+                else:
+                    out.extend(lines)
+            if changed and found_section:
+                _atomic_write_text(user_reg, "".join(out))
+        except OSError:
+            pass
+
+
 def exec_proton(command, env):
     # Synchronization selection has already picked the actual Proton executable.
     command, env = system_graphics_launch(command, env)
@@ -1888,6 +2148,12 @@ def main():
     after = None
     prefix = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     if app_id and prefix and len(command) > 1 and command[1] == "waitforexitandrun":
+        command = apply_game_exe_override(command, env)
+        try:
+            heal_after_gbe(prefix, env, command)
+            apply_game_language(prefix, app_id, env)
+        except OSError as error:
+            print("droiddeck-game-env: prefix Steam state sync skipped (%s)" % error, file=sys.stderr)
         try:
             if dirt_prefix:
                 after = lambda: restore_dirt_ws2(dirt_prefix, command[0])

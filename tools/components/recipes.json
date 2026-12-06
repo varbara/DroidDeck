@@ -39,7 +39,8 @@
       "libvulkan1",
       "mesa-vulkan-drivers",
       "rpm2cpio",
-      "cpio"
+      "cpio",
+      "7zip"
     ]
   },
   "esync": {

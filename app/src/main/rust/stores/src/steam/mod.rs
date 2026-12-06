@@ -4,6 +4,7 @@
 
 pub mod base64;
 pub mod cdn;
+pub mod cloud;
 pub mod cm_client;
 pub mod cm_runtime;
 pub mod cm_server;

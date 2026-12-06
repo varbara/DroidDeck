@@ -139,6 +139,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var switchDeadline = 0L
     private var showResetSettings by mutableStateOf(false)
     private var lowSpace by mutableStateOf<Long?>(null)
+    private var desktopFilesAccessDialog by mutableStateOf(false)
+    private var pendingDesktopAfterAccess = false
     private var showNonAdreno by mutableStateOf<LinuxRuntimeInstaller.Release?>(null)
     private var glThread by mutableStateOf(true)
     private var noGlError by mutableStateOf(true)
@@ -197,6 +199,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var phantomWarning by mutableStateOf<String?>(null)
     private var phantomProcessStatus by mutableStateOf(PhantomProcessStatus.NOT_APPLICABLE)
     private var showPhantomGate by mutableStateOf(false)
+    private var phantomGateBypassed by mutableStateOf(false)
     private var directAudio by mutableStateOf(false)
     private var picturePositionLandscape by mutableStateOf("center")
     private var picturePositionPortrait by mutableStateOf("top")
@@ -562,6 +565,114 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         GameSaves.savesDir().mkdirs()
         pickSaveDir.launch(InAppFilePicker.buildDirIntent(this, getString(R.string.main_saves_pick_folder, name, layout.label(this)), GameSaves.savesDir().path))
+    }
+
+    private fun exportConfig(sg: Library.SteamGame) {
+        val scope = sg.profileKey
+        onSavePicked = { dir ->
+            saveAction(getString(R.string.main_config_exporting, sg.name)) {
+                val (out, count) = com.droiddeck.launcher.session.GameProfileBackup.export(this, sg.name, scope, dir)
+                getString(R.string.main_config_exported, count, out.path.removePrefix("/storage/emulated/0/"))
+            }
+        }
+        com.droiddeck.launcher.session.GameProfileBackup.configsDir().mkdirs()
+        pickSaveDir.launch(InAppFilePicker.buildDirIntent(this, getString(R.string.main_config_pick_folder, sg.name), com.droiddeck.launcher.session.GameProfileBackup.configsDir().path))
+    }
+
+    private fun importConfig(sg: Library.SteamGame) {
+        val scope = sg.profileKey
+        onSavePicked = { file ->
+            saveAction(getString(R.string.main_config_importing, sg.name)) {
+                val count = com.droiddeck.launcher.session.GameProfileBackup.import(this, scope, file)
+                getString(R.string.main_config_imported, count, sg.name)
+            }
+        }
+        com.droiddeck.launcher.session.GameProfileBackup.configsDir().mkdirs()
+        pickSaveZip.launch(InAppFilePicker.buildIntent(this, listOf("json"), getString(R.string.main_config_pick_file, sg.name), com.droiddeck.launcher.session.GameProfileBackup.configsDir().path))
+    }
+
+    private fun fetchCommunityConfig(sg: Library.SteamGame) {
+        val scope = sg.profileKey
+        android.widget.Toast.makeText(this, getString(R.string.community_config_fetching, sg.name), android.widget.Toast.LENGTH_SHORT).show()
+        Thread({
+            val result = runCatching { com.droiddeck.launcher.session.GitHubCompat.fetchConfigs(scope) }
+            ui.post {
+                result.onFailure { err ->
+                    android.widget.Toast.makeText(this, getString(R.string.community_config_failed, err.message.orEmpty()), android.widget.Toast.LENGTH_LONG).show()
+                }.onSuccess { list ->
+                    if (list.isEmpty()) {
+                        android.widget.Toast.makeText(this, getString(R.string.community_config_none, sg.name), android.widget.Toast.LENGTH_LONG).show()
+                        return@onSuccess
+                    }
+                    val labels = list.map { cfg ->
+                        listOf(cfg.device, cfg.gpu, cfg.driver).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { cfg.file }
+                    }.toTypedArray()
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle(getString(R.string.community_config_pick_title, sg.name))
+                        .setItems(labels) { _, which ->
+                            val picked = list[which]
+                            saveAction(getString(R.string.community_config_applying)) {
+                                val count = com.droiddeck.launcher.session.GitHubCompat.downloadAndImport(this, scope, picked.path)
+                                getString(R.string.main_config_imported, count, sg.name)
+                            }
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+            }
+        }, "github-config-fetch").start()
+    }
+
+    private fun shareConfigToGitHub(sg: Library.SteamGame) {
+        val scope = sg.profileKey
+        Thread({
+            val intent = runCatching { com.droiddeck.launcher.session.GitHubCompat.buildConfigIssueIntent(this, sg.name, scope) }
+            ui.post {
+                intent.onSuccess {
+                    runCatching { startActivity(it) }
+                    android.widget.Toast.makeText(this, R.string.github_opened_clipboard, android.widget.Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    android.widget.Toast.makeText(this, err.message ?: "Failed", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "github-config-share").start()
+    }
+
+    private fun shareLogsChoice(folder: File, zipAction: () -> Unit) {
+        val items = arrayOf(getString(R.string.share_logs_zip), getString(R.string.share_logs_github))
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.share_logs_title)
+            .setItems(items) { _, which ->
+                if (which == 0) zipAction()
+                else Thread({
+                    val intent = runCatching { com.droiddeck.launcher.session.GitHubCompat.buildLogIssueIntent(this, folder.name, null, folder) }
+                    ui.post {
+                        intent.onSuccess {
+                            runCatching { startActivity(it) }
+                            android.widget.Toast.makeText(this, R.string.github_opened_clipboard, android.widget.Toast.LENGTH_LONG).show()
+                        }.onFailure { err ->
+                            android.widget.Toast.makeText(this, err.message ?: "Failed", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }, "github-share-logs").start()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun reportLogToGitHub(sg: Library.SteamGame) {
+        val scope = sg.profileKey
+        Thread({
+            val intent = runCatching { com.droiddeck.launcher.session.GitHubCompat.buildLogIssueIntent(this, sg.name, scope) }
+            ui.post {
+                intent.onSuccess {
+                    runCatching { startActivity(it) }
+                    android.widget.Toast.makeText(this, R.string.github_opened_clipboard, android.widget.Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    android.widget.Toast.makeText(this, err.message ?: "Failed", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "github-log-report").start()
     }
     private fun addGameExe(path: String) {
         val exe = java.io.File(path)
@@ -1126,6 +1237,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         Thread({
             val added = if (com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game)) runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull() else null
             val command = com.droiddeck.launcher.session.NoSteamLaunch.command(game, added)
+            if (game.appId > 0 && com.droiddeck.launcher.frontend.Library.fromSteamClient(game)) {
+                com.droiddeck.launcher.stores.steam.SteamCloudSync.syncBeforeLaunch(app, game.appId.toLong(), game.gameFiles)
+            }
             ui.post {
                 onHandled()
                 if (!launchCoordinator.isCurrent(request) || isFinishing || isDestroyed) {
@@ -1330,6 +1444,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        phantomGateBypassed = SessionPrefs.phantomGateBypassed(this)
         drivers.restartBlocked = ::runtimeChangesBlocked
         drivers.loadTpUbwcMode()
         val handoff = if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_RESTARTED, false)) LauncherHandoff.take() else null
@@ -1594,8 +1709,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             android.widget.Toast.makeText(this, R.string.game_link_copied, android.widget.Toast.LENGTH_SHORT).show()
                         },
                         onDesktop = {
-                            startSession(Intent(this, SessionActivity::class.java)
-                                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+                            if (com.droiddeck.launcher.files.AllFilesAccess.missing()) {
+                                desktopFilesAccessDialog = true
+                            } else {
+                                startSession(Intent(this, SessionActivity::class.java)
+                                    .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+                            }
                         },
                         onEmulator = { e -> launchProgram(e.program) },
                         onUserApp = { app ->
@@ -1656,6 +1775,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onGameComponents = { game -> openComponents(gameKey = game.profileKey) },
                         onComponentsTab = { tab -> openComponents(focusContent = true, tab = tab) },
                         onSaveImport = { sg -> importSaves(sg.name) { GameSaves.game(this@FrontEndActivity, sg) } },
+                        onConfigExport = { sg -> exportConfig(sg) },
+                        onConfigImport = { sg -> importConfig(sg) },
+                        onConfigFetchGitHub = { sg -> fetchCommunityConfig(sg) },
+                        onConfigShareGitHub = { sg -> shareConfigToGitHub(sg) },
+                        onReportLogGitHub = { sg -> reportLogToGitHub(sg) },
                         onAddonImport = { sg, target -> importAddons(sg.name, target) },
                         onAddonDelete = { target, name ->
                             saveAction(getString(R.string.main_addons_deleting, name)) {
@@ -1731,22 +1855,26 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             val folder = SessionLogShare.latest(this)
                             if (folder == null) {
                                 android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
-                            } else if (com.droiddeck.launcher.session.EnhancedDiagnostics.isActive(this, folder)) {
-                                SessionLogShare.prepareEnhanced(this, { folder }) { zips ->
-                                    if (zips.isEmpty()) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
-                                    else shareEnhancedArchives(zips)
-                                }
-                            } else {
-                                SessionLogShare.prepare(this, { folder }) { zip ->
-                                    if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
-                                    else startActivity(SessionLogShare.shareIntent(this, zip))
+                            } else shareLogsChoice(folder) {
+                                if (com.droiddeck.launcher.session.EnhancedDiagnostics.isActive(this, folder)) {
+                                    SessionLogShare.prepareEnhanced(this, { folder }) { zips ->
+                                        if (zips.isEmpty()) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+                                        else shareEnhancedArchives(zips)
+                                    }
+                                } else {
+                                    SessionLogShare.prepare(this, { folder }) { zip ->
+                                        if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+                                        else startActivity(SessionLogShare.shareIntent(this, zip))
+                                    }
                                 }
                             }
                         },
                         onShareSessionLog = { folder ->
-                            SessionLogShare.prepare(this, { folder }) { zip ->
-                                if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
-                                else startActivity(SessionLogShare.shareIntent(this, zip))
+                            shareLogsChoice(folder) {
+                                SessionLogShare.prepare(this, { folder }) { zip ->
+                                    if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+                                    else startActivity(SessionLogShare.shareIntent(this, zip))
+                                }
                             }
                         },
                         onSaveSessionLog = { folder ->
@@ -1940,6 +2068,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             android.widget.Toast.makeText(this, R.string.main_adb_copied, android.widget.Toast.LENGTH_SHORT).show()
                         },
                         onDismissPhantomGate = { queuedLaunch.clear(); showPhantomGate = false },
+                        onSkipPhantomGate = {
+                            phantomGateBypassed = true
+                            SessionPrefs.setPhantomGateBypassed(this, true)
+                            showPhantomGate = false
+                            queuedLaunchRunner.poke()
+                        },
                         onShowPhantomGate = {
                             refreshPhantomStatus()
                             showPhantomGate = true
@@ -1995,6 +2129,25 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     confirm = androidx.compose.ui.res.stringResource(R.string.store_remove),
                     onConfirm = { showRemove = false; removeRuntime() },
                     onDismiss = { showRemove = false },
+                )
+                if (desktopFilesAccessDialog) com.droiddeck.launcher.files.OutlinedAlertDialog(
+                    onDismissRequest = { desktopFilesAccessDialog = false },
+                    title = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.all_files_access_title)) },
+                    text = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.all_files_access_desktop_body)) },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            desktopFilesAccessDialog = false
+                            pendingDesktopAfterAccess = true
+                            com.droiddeck.launcher.files.AllFilesAccess.open(this)
+                        }) { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.upd_open_settings)) }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            desktopFilesAccessDialog = false
+                            startSession(Intent(this, SessionActivity::class.java)
+                                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+                        }) { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.all_files_access_continue)) }
+                    },
                 )
                 lowSpace?.let { free ->
                     com.droiddeck.launcher.ui.LowSpaceDialog(
@@ -2401,6 +2554,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             returning = ReturningFlood(c, com.droiddeck.launcher.ui.LaunchOrigin.takeReturn())
         }
         refreshPhantomStatus()
+        allFilesAccessMissing = com.droiddeck.launcher.files.AllFilesAccess.missing()
+        if (pendingDesktopAfterAccess) {
+            pendingDesktopAfterAccess = false
+            if (!allFilesAccessMissing) {
+                startSession(Intent(this, SessionActivity::class.java)
+                    .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+            }
+        }
         syncLossless()
         updates.onResume()
         drivers.checkOnOpen()
@@ -3659,7 +3820,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             return false
         }
         refreshPhantomStatus()
-        if (steamSession && PhantomProcessLimit.blocksSteam(phantomProcessStatus)) {
+        if (steamSession && !phantomGateBypassed && PhantomProcessLimit.blocksSteam(phantomProcessStatus)) {
             if (queueIfBlocked) queuedLaunch.queue(intent, System.currentTimeMillis())
             showPhantomGate = true
             return false
@@ -3712,7 +3873,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private val queuedLaunchRunner = com.droiddeck.launcher.session.QueuedLaunchRunner(
         queue = queuedLaunch,
         now = System::currentTimeMillis,
-        blocked = { PhantomProcessLimit.blocksSteam(phantomProcessStatus) },
+        blocked = { !phantomGateBypassed && PhantomProcessLimit.blocksSteam(phantomProcessStatus) },
         busy = ::steamStartBusy,
         schedule = { delay, task -> if (delay <= 0L) ui.post(task) else ui.postDelayed(task, delay) },
         unschedule = ui::removeCallbacks,
