@@ -652,6 +652,28 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }, "github-config-share").start()
     }
 
+    private fun shareLogsChoice(folder: File, zipAction: () -> Unit) {
+        val items = arrayOf(getString(R.string.share_logs_zip), getString(R.string.share_logs_github))
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.share_logs_title)
+            .setItems(items) { _, which ->
+                if (which == 0) zipAction()
+                else Thread({
+                    val intent = runCatching { com.droiddeck.launcher.session.GitHubCompat.buildLogIssueIntent(this, folder.name, null, folder) }
+                    ui.post {
+                        intent.onSuccess {
+                            runCatching { startActivity(it) }
+                            android.widget.Toast.makeText(this, R.string.github_opened_clipboard, android.widget.Toast.LENGTH_LONG).show()
+                        }.onFailure { err ->
+                            android.widget.Toast.makeText(this, err.message ?: "Failed", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }, "github-share-logs").start()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun reportLogToGitHub(sg: Library.SteamGame) {
         val scope = sg.profileKey
         Thread({
@@ -1843,22 +1865,26 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             val folder = SessionLogShare.latest(this)
                             if (folder == null) {
                                 android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
-                            } else if (com.droiddeck.launcher.session.EnhancedDiagnostics.isActive(this, folder)) {
-                                SessionLogShare.prepareEnhanced(this, { folder }) { zips ->
-                                    if (zips.isEmpty()) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
-                                    else shareEnhancedArchives(zips)
-                                }
-                            } else {
-                                SessionLogShare.prepare(this, { folder }) { zip ->
-                                    if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
-                                    else startActivity(SessionLogShare.shareIntent(this, zip))
+                            } else shareLogsChoice(folder) {
+                                if (com.droiddeck.launcher.session.EnhancedDiagnostics.isActive(this, folder)) {
+                                    SessionLogShare.prepareEnhanced(this, { folder }) { zips ->
+                                        if (zips.isEmpty()) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+                                        else shareEnhancedArchives(zips)
+                                    }
+                                } else {
+                                    SessionLogShare.prepare(this, { folder }) { zip ->
+                                        if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+                                        else startActivity(SessionLogShare.shareIntent(this, zip))
+                                    }
                                 }
                             }
                         },
                         onShareSessionLog = { folder ->
-                            SessionLogShare.prepare(this, { folder }) { zip ->
-                                if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
-                                else startActivity(SessionLogShare.shareIntent(this, zip))
+                            shareLogsChoice(folder) {
+                                SessionLogShare.prepare(this, { folder }) { zip ->
+                                    if (zip == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
+                                    else startActivity(SessionLogShare.shareIntent(this, zip))
+                                }
                             }
                         },
                         onSaveSessionLog = { folder ->

@@ -580,6 +580,9 @@
     <string name="community_config_applying">Applying community config…</string>
     <string name="community_config_failed">Could not load GitHub configs: %1$s</string>
     <string name="github_opened_clipboard">Opened GitHub (copied to clipboard as backup).</string>
+    <string name="share_logs_title">Share logs</string>
+    <string name="share_logs_zip">Share .zip archive</string>
+    <string name="share_logs_github">Send log to GitHub</string>
     <string name="main_config_pick_folder">Choose where to export %1$s config</string>
     <string name="main_config_pick_file">Choose a config JSON for %1$s</string>
     <string name="main_config_exporting">Exporting %1$s config…</string>

@@ -118,9 +118,9 @@ object GitHubCompat {
         return issueIntent(title, "config-submission", body, fallbackNote = "Config copied to clipboard — paste below:\n\n```json\n$jsonText\n```")
     }
 
-    fun buildLogIssueIntent(context: Context, gameName: String?, scope: String?): Intent {
+    fun buildLogIssueIntent(context: Context, gameName: String?, scope: String?, sessionDirOverride: File? = null): Intent {
         val hw = GameProfileBackup.hardwareInfo(context)
-        val sessionDir = SessionLogShare.latest(context)
+        val sessionDir = sessionDirOverride ?: SessionLogShare.latest(context)
         val envText = scope?.let { s ->
             runCatching {
                 val entries = GameEnvironmentStore.read(context).games[s].orEmpty()
@@ -128,10 +128,18 @@ object GitHubCompat {
             }.getOrDefault("unavailable")
         } ?: "n/a"
 
-        val sessionHighlights = sessionDir?.let { extractErrorLines(File(it, "session.log"), 40) }.orEmpty()
-        val sessionTail = sessionDir?.let { tailLines(File(it, "session.log"), 15) }.orEmpty()
-        val debugSnippet = sessionDir?.let { latestGameDebugSnippet(it, 30) }.orEmpty()
-        val appTail = sessionDir?.let { tailLines(File(it, "app.log"), 15) }.orEmpty()
+        val sessionHighlights = sessionDir?.let { extractErrorLines(File(it, "session.log"), 50) }.orEmpty()
+        val sessionTail = sessionDir?.let { tailLines(File(it, "session.log"), 12) }.orEmpty()
+        val debugSnippet = sessionDir?.let { latestGameDebugSnippet(it, 40) }.orEmpty()
+        val appTail = sessionDir?.let { tailLines(File(it, "app.log"), 12) }.orEmpty()
+        val crashLog = sessionDir?.let { dir ->
+            val file = File(dir, "crash.log")
+            if (!file.isFile) "" else runCatching {
+                val lines = file.readLines(Charsets.UTF_8)
+                if (lines.any { it.contains("crash buffer is empty") }) ""
+                else lines.filter { it.isNotBlank() }.take(20).joinToString("\n")
+            }.getOrDefault("")
+        }.orEmpty()
 
         val rawReport = buildString {
             appendLine("- **App:** DroidDeck ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
@@ -146,6 +154,13 @@ object GitHubCompat {
                 appendLine("### session.log (errors / proton / launch)")
                 appendLine("```")
                 appendLine(sessionHighlights)
+                appendLine("```")
+            }
+            if (crashLog.isNotBlank()) {
+                appendLine()
+                appendLine("### crash.log")
+                appendLine("```")
+                appendLine(crashLog)
                 appendLine("```")
             }
             if (debugSnippet.isNotBlank()) {
@@ -177,17 +192,21 @@ object GitHubCompat {
     }
 
     private val ERROR_LINE = Regex(
-        "(?i)(err:|seh:|fixme:.*(unimpl|stub)|unhandled|exception|segfault|sigsegv|fatal|crash|executable override|droiddeck-game-env:|droiddeck-proton:|protonfixes|wined3d|dxvk|vkd3d|d3d8|ddraw|fex|assert|failed to|cannot open|not found)"
+        "(?i)(err:|warn:seh:|dispatch_exception|EXCEPTION_|nested exception|virtual_setup_exception|wine: failed|executable override|droiddeck-game-env:|droiddeck-proton:|ProtonFixes|wined3d|dxvk|vkd3d|d3d8|ddraw|dinput|segfault|sigsegv|fatal|crash|Primary child shut down|exited rc=)"
+    )
+
+    private val NOISE_LINE = Regex(
+        "(?i)(gameoverlayrenderer\\.so|BLUETOOTH_CONNECT|Steam's D3D driver query|breakpad exception handler|RtlGetExtendedContextLength2|trace:unwind:|Failed to load RealtimeKit|lspci: not found|wpctl: not found|xdg-user-dir: not found|ProtonFixes.*INFO: Running checks|ProtonFixes.*INFO: All checks successful|ProtonFixes.*WARN: Section)"
     )
 
     private fun extractErrorLines(file: File, maxLines: Int): String {
         if (!file.isFile) return ""
         return runCatching {
             file.readLines(Charsets.UTF_8)
-                .filter { line ->
-                    ERROR_LINE.containsMatchIn(line) &&
-                        !line.contains("gameoverlayrenderer.so") &&
-                        !line.contains("BLUETOOTH_CONNECT")
+                .filter { line -> ERROR_LINE.containsMatchIn(line) && !NOISE_LINE.containsMatchIn(line) }
+                .fold(mutableListOf<String>()) { acc, line ->
+                    if (acc.lastOrNull() != line) acc.add(line)
+                    acc
                 }
                 .takeLast(maxLines)
                 .joinToString("\n")
@@ -195,14 +214,26 @@ object GitHubCompat {
     }
 
     private fun latestGameDebugSnippet(sessionDir: File, maxLines: Int): String {
-        val candidates = buildList {
-            File(sessionDir, "game-debug").takeIf { it.isDirectory }?.listFiles()
-                ?.filter { it.isFile && it.length() > 0 }?.let(::addAll)
-            sessionDir.listFiles()
-                ?.filter { it.isFile && it.name.endsWith(".log") && it.name !in setOf("session.log", "app.log") && it.length() > 0 }
-                ?.let(::addAll)
-        }.sortedByDescending { it.lastModified() }
-        val newest = candidates.firstOrNull() ?: return ""
+        val skipNames = setOf("memory-pressure.log", "audio.log", "session.log", "app.log")
+        fun skipped(file: File) = file.name in skipNames || file.name.startsWith("entry-")
+
+        fun steamLogs(dir: File): List<File> =
+            dir.takeIf { it.isDirectory }?.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("steam-") && it.name.endsWith(".log") && it.length() > 0 && !skipped(it) }
+                .orEmpty()
+
+        val steam = (steamLogs(sessionDir) + steamLogs(File(sessionDir, "steam")))
+            .sortedByDescending { it.lastModified() }
+        val gameDebug = File(sessionDir, "game-debug").takeIf { it.isDirectory }?.listFiles()
+            ?.filter { it.isFile && it.length() > 0 && !skipped(it) }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        val wayland = File(sessionDir, "wayland.log")
+            .takeIf { it.isFile && it.length() > 0 && !skipped(it) }
+            ?.let { listOf(it) }
+            .orEmpty()
+
+        val newest = (steam + gameDebug + wayland).firstOrNull() ?: return ""
         val errs = extractErrorLines(newest, maxLines)
         val body = errs.ifBlank { tailLines(newest, maxLines) }
         return if (body.isBlank()) "" else "# ${newest.name}\n$body"
@@ -221,7 +252,7 @@ object GitHubCompat {
         .replace(Regex("(?i)(bearer|token|password|secret|cookie)\\s*[:=]\\s*\\S+"), "$1=<redacted>")
 
     private fun issueIntent(title: String, label: String, body: String, fallbackNote: String): Intent {
-        val safeBody = if (body.length <= 4500) body else body.take(4000) + "\n\n...\n$fallbackNote"
+        val safeBody = if (body.length <= 7200) body else body.take(6600) + "\n\n...\n$fallbackNote"
         val uri = Uri.parse(ISSUES_NEW).buildUpon()
             .appendQueryParameter("title", title)
             .appendQueryParameter("labels", label)
