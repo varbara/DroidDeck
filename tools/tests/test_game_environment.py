@@ -4325,3 +4325,157 @@ class GbeHealAndIsolationTest(unittest.TestCase):
             self.assertIn('C:\\\\Program Files (x86)\\\\Steam', vdf)
             self.assertIn('Z:\\\\mnt\\\\droiddeck-sd', vdf)
             self.assertEqual((dst_steam / "config/libraryfolders.vdf").read_text(), vdf)
+
+
+class SpeedhackConfigTest(unittest.TestCase):
+    def test_always_on_config_uses_the_game_speed_as_the_base(self):
+        self.assertEqual(
+            {
+                "console": False,
+                "reload_config_keys": [],
+                "wait_with_hook": {"secs": 0, "nanos": 250000000},
+                "base_speed": 2.0,
+                "speed_states": [],
+            },
+            MODULE["speedhack_config"](2.0, []),
+        )
+
+    def test_a_hotkey_becomes_a_toggle_speed_state(self):
+        config = MODULE["speedhack_config"](1.5, ["VK_F8"])
+        self.assertEqual(1.0, config["base_speed"])
+        self.assertEqual([{"keys": ["VK_F8"], "speed": 1.5, "is_toggle": True}], config["speed_states"])
+        self.assertFalse(config["console"])
+        self.assertEqual([], config["reload_config_keys"])
+        self.assertEqual({"secs": 0, "nanos": 250000000}, config["wait_with_hook"])
+
+    def test_hotkey_keys_are_split_stripped_and_empty_parts_ignored(self):
+        for value in ("VK_CONTROL,VK_SHIFT", " VK_CONTROL , , VK_SHIFT "):
+            self.assertEqual(["VK_CONTROL", "VK_SHIFT"], MODULE["speedhack_keys"](value))
+        for value in ("", "   ", None, ",,"):
+            self.assertEqual([], MODULE["speedhack_keys"](value))
+
+    def test_invalid_or_non_positive_speeds_are_disabled(self):
+        for value in (None, "", "   ", "off", "OFF", "0", "0.0", "-1", "-0.5", "abc", "1e999"):
+            self.assertIsNone(MODULE["speedhack_speed"](value), value)
+
+    def test_positive_speeds_are_accepted(self):
+        self.assertEqual(2.0, MODULE["speedhack_speed"]("2"))
+        self.assertEqual(1.5, MODULE["speedhack_speed"]("1.5"))
+        self.assertEqual(2.5, MODULE["speedhack_speed"](" 2.5 "))
+
+
+class SpeedhackOverridesTest(unittest.TestCase):
+    def test_version_override_is_added_to_an_empty_value(self):
+        self.assertEqual("version=n,b", MODULE["speedhack_overrides"](None))
+        self.assertEqual("version=n,b", MODULE["speedhack_overrides"](""))
+
+    def test_existing_overrides_are_kept_and_version_is_appended(self):
+        self.assertEqual("d3dgear64=d;version=n,b", MODULE["speedhack_overrides"]("d3dgear64=d"))
+        self.assertEqual("mscoree=n,b;ws2_32=n,b;version=n,b", MODULE["speedhack_overrides"]("mscoree=n,b;ws2_32=n,b"))
+
+    def test_an_existing_version_override_is_never_duplicated(self):
+        self.assertEqual("version=n,b;tabtip.exe=d", MODULE["speedhack_overrides"]("version=n,b;tabtip.exe=d"))
+        self.assertEqual("version=b", MODULE["speedhack_overrides"]("version=b"))
+        self.assertEqual("Version=n,b", MODULE["speedhack_overrides"]("Version=n,b"))
+
+
+class SpeedhackInjectionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = Path(self.tmp)
+        self.speedhack = self.root / "speedhack"
+        for arch, payload in (("x86", b"x86-dll"), ("x64", b"x64-dll")):
+            folder = self.speedhack / arch
+            folder.mkdir(parents=True)
+            (folder / MODULE["SPEEDHACK_DLL"]).write_bytes(payload)
+        self.env = patch.dict(os.environ, {"DD_SPEEDHACK_DIR": str(self.speedhack)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.game = self.root / "game"
+        self.game.mkdir()
+
+    def make_exe(self, machine=0x8664, name="game.exe"):
+        path = self.game / name
+        data = bytearray(0x200)
+        data[0:2] = b"MZ"
+        struct.pack_into("<I", data, 0x3C, 0x80)
+        data[0x80:0x84] = b"PE\0\0"
+        struct.pack_into("<H", data, 0x84, machine)
+        path.write_bytes(data)
+        return path
+
+    def read_config(self):
+        return json.loads((self.game / MODULE["SPEEDHACK_CONFIG"]).read_text())
+
+    def test_a_64_bit_game_gets_the_x64_dll_and_an_always_on_config(self):
+        exe = self.make_exe(0x8664)
+        env = {"DROIDDECK_GAME_SPEED": "2"}
+        MODULE["apply_speedhack"](str(exe), env)
+        self.assertEqual(b"x64-dll", (self.game / "version.dll").read_bytes())
+        self.assertTrue((self.game / ".dd-speedhack").exists())
+        self.assertEqual(2.0, self.read_config()["base_speed"])
+        self.assertEqual([], self.read_config()["speed_states"])
+        self.assertEqual("version=n,b", env["WINEDLLOVERRIDES"])
+
+    def test_a_32_bit_game_gets_the_x86_dll(self):
+        exe = self.make_exe(0x014c)
+        env = {"DROIDDECK_GAME_SPEED": "1.5", "DROIDDECK_GAME_SPEED_KEY": "VK_F8"}
+        MODULE["apply_speedhack"](str(exe), env)
+        self.assertEqual(b"x86-dll", (self.game / "version.dll").read_bytes())
+        config = self.read_config()
+        self.assertEqual(1.0, config["base_speed"])
+        self.assertEqual([{"keys": ["VK_F8"], "speed": 1.5, "is_toggle": True}], config["speed_states"])
+
+    def test_an_unknown_bitness_falls_back_to_x64(self):
+        exe = self.game / "unknown.exe"
+        exe.write_bytes(b"not a pe")
+        env = {"DROIDDECK_GAME_SPEED": "2"}
+        MODULE["apply_speedhack"](str(exe), env)
+        self.assertEqual(b"x64-dll", (self.game / "version.dll").read_bytes())
+
+    def test_existing_overrides_are_merged_when_injecting(self):
+        exe = self.make_exe()
+        env = {"DROIDDECK_GAME_SPEED": "2", "WINEDLLOVERRIDES": "d3dgear64=d"}
+        MODULE["apply_speedhack"](str(exe), env)
+        self.assertEqual("d3dgear64=d;version=n,b", env["WINEDLLOVERRIDES"])
+
+    def test_disabling_removes_only_files_marked_by_droiddeck(self):
+        exe = self.make_exe()
+        MODULE["apply_speedhack"](str(exe), {"DROIDDECK_GAME_SPEED": "2"})
+        self.assertTrue((self.game / "version.dll").exists())
+        MODULE["apply_speedhack"](str(exe), {"DROIDDECK_GAME_SPEED": "off"})
+        self.assertFalse((self.game / "version.dll").exists())
+        self.assertFalse((self.game / "speedhack_config.json").exists())
+        self.assertFalse((self.game / ".dd-speedhack").exists())
+
+    def test_disabling_without_a_marker_leaves_the_games_own_dll(self):
+        exe = self.make_exe()
+        (self.game / "version.dll").write_bytes(b"game-owned")
+        MODULE["apply_speedhack"](str(exe), {"DROIDDECK_GAME_SPEED": "0"})
+        self.assertEqual(b"game-owned", (self.game / "version.dll").read_bytes())
+        self.assertFalse((self.game / ".dd-speedhack").exists())
+
+    def test_an_existing_unmarked_version_dll_is_never_overwritten(self):
+        exe = self.make_exe()
+        (self.game / "version.dll").write_bytes(b"game-owned")
+        env = {"DROIDDECK_GAME_SPEED": "2"}
+        with mock.patch("sys.stderr", io.StringIO()) as errors:
+            MODULE["apply_speedhack"](str(exe), env)
+        self.assertEqual(b"game-owned", (self.game / "version.dll").read_bytes())
+        self.assertFalse((self.game / ".dd-speedhack").exists())
+        self.assertFalse((self.game / "speedhack_config.json").exists())
+        self.assertNotIn("WINEDLLOVERRIDES", env)
+        self.assertIn("skipping", errors.getvalue())
+
+    def test_proton_run_uses_the_same_config_and_override_rules(self):
+        proton_run = runpy.run_path(str(BIN / "droiddeck-proton-run"))
+        self.assertEqual(MODULE["speedhack_config"](2.0, ["VK_F8"]),
+                         proton_run["speedhack_config"](2.0, ["VK_F8"]))
+        self.assertEqual("d3dgear64=d;version=n,b", proton_run["speedhack_overrides"]("d3dgear64=d"))
+        exe = self.make_exe(0x014c)
+        env = {"DROIDDECK_GAME_SPEED": "2"}
+        with mock.patch("sys.stderr", io.StringIO()):
+            proton_run["apply_speedhack"](str(exe), env)
+        self.assertEqual(b"x86-dll", (self.game / "version.dll").read_bytes())
+        self.assertEqual("version=n,b", env["WINEDLLOVERRIDES"])

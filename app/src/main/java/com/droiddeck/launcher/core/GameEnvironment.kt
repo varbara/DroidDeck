@@ -98,6 +98,28 @@ object GameEnvironment {
         return withScopeValue(config, scope, GAME_EXE, normalized)
     }
 
+    const val GAME_SPEED = "DROIDDECK_GAME_SPEED"
+
+    fun validGameSpeed(value: String): Boolean =
+        value.trim().toDoubleOrNull()?.let { it.isFinite() && it > 0.0 && it <= 100.0 } == true
+
+    fun gameSpeed(config: Config, scope: String): String? =
+        if (scope.isEmpty()) null
+        else config.games[scope]?.get(GAME_SPEED)?.trim()?.takeIf(::validGameSpeed)
+
+    const val GAME_SPEED_KEY = "DROIDDECK_GAME_SPEED_KEY"
+
+    private val vkPattern = Regex("^VK_[A-Z0-9_]+$")
+
+    fun validGameSpeedKey(value: String): Boolean {
+        val trimmed = value.trim()
+        return trimmed.isNotEmpty() && validValue(trimmed) && trimmed.split(',').all { vkPattern.matches(it) }
+    }
+
+    fun gameSpeedKey(config: Config, scope: String): String? =
+        if (scope.isEmpty()) null
+        else config.games[scope]?.get(GAME_SPEED_KEY)?.trim()?.takeIf(::validGameSpeedKey)
+
     fun effective(config: Config, preset: String, scope: String, forceSsbs: Boolean = false): Map<String, String?> =
         defaults(preset, forceSsbs) + config.shared + if (scope.isEmpty()) emptyMap() else knownGames[scope].orEmpty() + config.games[scope].orEmpty()
 

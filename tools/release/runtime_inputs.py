@@ -112,6 +112,7 @@ def required():
               ['steamclient.dll', 'steamclient64.dll', 'steamclient_loader_x86.exe', 'steamclient_loader_x64.exe',
                'GameOverlayRenderer.dll', 'GameOverlayRenderer64.dll',
                'extra_dlls/steamclient_extra_x86.dll', 'extra_dlls/steamclient_extra_x64.dll']]
+    paths += ['assets/linuxfs/usr/local/lib/droiddeck-emu/speedhack/' + name for name in ['x86/version.dll', 'x64/version.dll']]
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-xclipse/' + name for name in
               ['libVkLayer_droiddeck_xclipse.so', 'VkLayer_droiddeck_xclipse.json']]
     paths += ['assets/linuxfs/usr/local/lib/droiddeck-lse/liblse_emu.so']
@@ -248,7 +249,8 @@ def pack_digests(root, name):
     return digests
 
 
-BUNDLED_WINDOWS_PREFIXES = ('assets/linuxfs/usr/local/lib/droiddeck-emu/gbe/',)
+BUNDLED_WINDOWS_PREFIXES = ('assets/linuxfs/usr/local/lib/droiddeck-emu/gbe/',
+                            'assets/linuxfs/usr/local/lib/droiddeck-emu/speedhack/')
 
 
 def windows_binaries(package):

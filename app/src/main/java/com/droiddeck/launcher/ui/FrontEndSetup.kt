@@ -1156,6 +1156,12 @@ internal fun GameSettingsMenus(
     val resolution = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameResolution(it, scope) }
     val langKey = "game-settings-lang"
     val language = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameLanguage(it, scope) }
+    val speedKey = "game-settings-speed"
+    val gameSpeed = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameSpeed(it, scope) }
+    var editingSpeed by remember(scope) { mutableStateOf(false) }
+    val speedHotkeyKey = "game-settings-speed-hotkey"
+    val gameSpeedKey = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameSpeedKey(it, scope) }
+    var editingSpeedKey by remember(scope) { mutableStateOf(false) }
     val exeKey = "game-settings-exe"
     val gameExe = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameExe(it, scope) }
     val gameFolder = game.gameFiles?.takeIf { it.isDirectory }
@@ -1229,6 +1235,24 @@ internal fun GameSettingsMenus(
                 },
                 trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
             ) { host.open = syncKey }
+            MenuItem(
+                stringResource(R.string.game_speed_title), checked = gameSpeed != null, enabled = ready,
+                detail = gameSpeed?.let { "${it}×" } ?: stringResource(R.string.game_speed_off),
+                trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+            ) { host.open = speedKey }
+            MenuItem(
+                stringResource(R.string.game_speed_hotkey_title), checked = gameSpeedKey != null, enabled = ready,
+                detail = when (gameSpeedKey) {
+                    null -> stringResource(R.string.game_speed_hotkey_always)
+                    "VK_F8" -> "F8"
+                    "VK_F9" -> "F9"
+                    "VK_F10" -> "F10"
+                    "VK_CONTROL,VK_SHIFT" -> stringResource(R.string.game_speed_hotkey_ctrl_shift)
+                    "VK_OEM_3" -> stringResource(R.string.game_speed_hotkey_tilde)
+                    else -> gameSpeedKey
+                },
+                trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+            ) { host.open = speedHotkeyKey }
         }
         if (onConfigExport != null) {
             MenuItem(stringResource(R.string.game_config_export), checked = false, enabled = ready,
@@ -1360,6 +1384,68 @@ internal fun GameSettingsMenus(
                 host.open = key
                 save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameLanguage(it, scope, code) }
             }
+        }
+    }
+    AnchoredMenu(host.open == speedKey, onDismiss = { if (host.open == speedKey) host.open = null }, title = stringResource(R.string.game_speed_title)) { first ->
+        MenuItem(stringResource(R.string.game_speed_off), checked = gameSpeed == null, enabled = ready, focusRequester = first) {
+            host.open = key
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameSpeed(it, scope, null) }
+        }
+        listOf("1.5", "2", "3", "5").forEach { preset ->
+            MenuItem("${preset}×", checked = gameSpeed == preset, enabled = ready) {
+                host.open = key
+                save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameSpeed(it, scope, preset) }
+            }
+        }
+        if (gameSpeed != null && gameSpeed !in listOf("1.5", "2", "3", "5")) {
+            MenuItem("${gameSpeed}×", checked = true, enabled = false) {}
+        }
+        MenuItem(stringResource(R.string.game_speed_custom), checked = false, enabled = ready) {
+            host.open = null
+            editingSpeed = true
+        }
+    }
+    if (editingSpeed) TextEntryDialog(stringResource(R.string.game_speed_custom_title), gameSpeed.orEmpty(), onDismiss = { editingSpeed = false }) { value ->
+        editingSpeed = false
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) {
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameSpeed(it, scope, null) }
+        } else if (com.droiddeck.launcher.core.GameEnvironment.validGameSpeed(trimmed)) {
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameSpeed(it, scope, trimmed) }
+        }
+    }
+    AnchoredMenu(host.open == speedHotkeyKey, onDismiss = { if (host.open == speedHotkeyKey) host.open = null }, title = stringResource(R.string.game_speed_hotkey_title)) { first ->
+        MenuItem(stringResource(R.string.game_speed_hotkey_always), checked = gameSpeedKey == null, enabled = ready, focusRequester = first) {
+            host.open = key
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameSpeedKey(it, scope, null) }
+        }
+        listOf(
+            "VK_F8" to "F8",
+            "VK_F9" to "F9",
+            "VK_F10" to "F10",
+            "VK_CONTROL,VK_SHIFT" to stringResource(R.string.game_speed_hotkey_ctrl_shift),
+            "VK_OEM_3" to stringResource(R.string.game_speed_hotkey_tilde),
+        ).forEach { (code, label) ->
+            MenuItem(label, checked = gameSpeedKey == code, enabled = ready) {
+                host.open = key
+                save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameSpeedKey(it, scope, code) }
+            }
+        }
+        if (gameSpeedKey != null && gameSpeedKey !in listOf("VK_F8", "VK_F9", "VK_F10", "VK_CONTROL,VK_SHIFT", "VK_OEM_3")) {
+            MenuItem(gameSpeedKey, checked = true, enabled = false) {}
+        }
+        MenuItem(stringResource(R.string.game_speed_hotkey_custom), checked = false, enabled = ready) {
+            host.open = null
+            editingSpeedKey = true
+        }
+    }
+    if (editingSpeedKey) TextEntryDialog(stringResource(R.string.game_speed_hotkey_custom_title), gameSpeedKey.orEmpty(), onDismiss = { editingSpeedKey = false }) { value ->
+        editingSpeedKey = false
+        val normalized = value.trim().uppercase()
+        if (normalized.isEmpty()) {
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameSpeedKey(it, scope, null) }
+        } else if (com.droiddeck.launcher.core.GameEnvironment.validGameSpeedKey(normalized)) {
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameSpeedKey(it, scope, normalized) }
         }
     }
     AnchoredMenu(host.open == fexKey, onDismiss = { if (host.open == fexKey) host.open = null }, title = stringResource(R.string.fex_preset_title)) { first ->

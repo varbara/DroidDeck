@@ -4620,4 +4620,14 @@
     <string name="steam_store_linux_build">This game installs its Linux build. Install it from Steam.</string>
     <string name="producer_acquire_fences">Direct game frames (experimental)</string>
     <string name="producer_acquire_fences_summary">With Zero-copy enabled, compatible Steam games can avoid a frame copy. Takes effect next session.</string>
+    <string name="game_speed_title">Game speed</string>
+    <string name="game_speed_off">Off</string>
+    <string name="game_speed_custom">Custom speed…</string>
+    <string name="game_speed_custom_title">Custom game speed (e.g. 1.5, 2.5)</string>
+    <string name="game_speed_hotkey_title">Speed toggle hotkey</string>
+    <string name="game_speed_hotkey_always">Always on (no hotkey)</string>
+    <string name="game_speed_hotkey_custom">Custom hotkey…</string>
+    <string name="game_speed_hotkey_custom_title">Custom VK hotkey (e.g. VK_F8 or VK_CONTROL,VK_SHIFT)</string>
+    <string name="game_speed_hotkey_tilde">Tilde (~)</string>
+    <string name="game_speed_hotkey_ctrl_shift">Ctrl+Shift</string>
 </resources>

@@ -700,6 +700,91 @@ def pe_is_64bit(program):
     return None
 
 
+SPEEDHACK_ROOT = "/usr/local/lib/droiddeck-emu/speedhack"
+SPEEDHACK_DLL = "version.dll"
+SPEEDHACK_CONFIG = "speedhack_config.json"
+SPEEDHACK_MARKER = ".dd-speedhack"
+
+
+def speedhack_speed(value):
+    text = (value or "").strip().lower()
+    if not text or text in ("off", "0"):
+        return None
+    try:
+        speed = float(text)
+    except ValueError:
+        return None
+    if not (speed > 0) or speed == float("inf"):
+        return None
+    return speed
+
+
+def speedhack_keys(value):
+    return [key.strip() for key in (value or "").split(",") if key.strip()]
+
+
+def speedhack_config(speed, keys):
+    config = {
+        "console": False,
+        "reload_config_keys": [],
+        "wait_with_hook": {"secs": 0, "nanos": 250000000},
+    }
+    if keys:
+        config["base_speed"] = 1.0
+        config["speed_states"] = [{"keys": keys, "speed": speed, "is_toggle": True}]
+    else:
+        config["base_speed"] = speed
+        config["speed_states"] = []
+    return config
+
+
+def speedhack_overrides(value):
+    entries = [entry.strip() for entry in (value or "").split(";") if entry.strip()]
+    for entry in entries:
+        if entry.split("=", 1)[0].strip().lower() == "version":
+            return value
+    entries.append("version=n,b")
+    return ";".join(entries)
+
+
+def speedhack_dll_path(is64):
+    root = os.environ.get("DD_SPEEDHACK_DIR") or SPEEDHACK_ROOT
+    arch = "x86" if is64 is False else "x64"
+    return os.path.join(root, arch, SPEEDHACK_DLL)
+
+
+def apply_speedhack(exe_path, env):
+    game_dir = os.path.dirname(os.path.realpath(exe_path))
+    marker = os.path.join(game_dir, SPEEDHACK_MARKER)
+    dll = os.path.join(game_dir, SPEEDHACK_DLL)
+    config = os.path.join(game_dir, SPEEDHACK_CONFIG)
+    speed = speedhack_speed(env.get("DROIDDECK_GAME_SPEED"))
+    if speed is None:
+        if os.path.exists(marker):
+            for path in (dll, config, marker):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+        return env
+    if os.path.exists(dll) and not os.path.exists(marker):
+        say("speedhack: %s already exists and was not installed by DroidDeck; skipping" % dll)
+        return env
+    source = speedhack_dll_path(pe_is_64bit(exe_path))
+    try:
+        os.makedirs(game_dir, exist_ok=True)
+        shutil.copy2(source, dll)
+        with open(config, "w", encoding="utf-8") as f:
+            json.dump(speedhack_config(speed, speedhack_keys(env.get("DROIDDECK_GAME_SPEED_KEY"))), f)
+        with open(marker, "a", encoding="utf-8"):
+            pass
+    except OSError as exc:
+        say("speedhack: could not install %s (%s)" % (dll, exc))
+        return env
+    env["WINEDLLOVERRIDES"] = speedhack_overrides(env.get("WINEDLLOVERRIDES"))
+    return env
+
+
 def resolve_emu_appid(target, program):
     if int(target.appid) < STEAM_APP_LIMIT:
         return target.appid
@@ -1036,6 +1121,7 @@ def main(argv):
         os.chdir(os.path.dirname(program))
     entry = os.path.join(folder, command)
     restore_stale_gbe_backups({target.install, os.path.dirname(program)}, clean_appid=(target.kind == "steam"))
+    apply_speedhack(program, env)
     loader_exe = prepare_cold_client(target, program, args, env, root, extra_scopes)
     if loader_exe:
         os.execve(entry, [entry, verb] + arguments(loader_exe, [], desktop, target.compatdata), env)

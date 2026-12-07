@@ -266,6 +266,7 @@ object SessionFiles {
             "extra_dlls/steamclient_extra_x86.dll",
             "extra_dlls/steamclient_extra_x64.dll",
         ).map { "usr/local/lib/droiddeck-emu/gbe/$it" }
+        val speedhack = listOf("x86/version.dll", "x64/version.dll").map { "usr/local/lib/droiddeck-emu/speedhack/$it" }
         val handModels = listOf("left", "right").flatMap { side ->
             listOf("droiddeck_hand_$side.json", "hand.mtl", "hand.png", "hand_open.obj", "hand_fist.obj", "thumb_index_open.obj",
                 "thumb_index_pinch.obj")
@@ -310,7 +311,7 @@ object SessionFiles {
             "usr/local/share/licenses/dwarfs/LICENSE" to "usr/local/share/licenses/dwarfs/LICENSE",
             "usr/local/share/licenses/uruntime/LICENSE" to "usr/local/share/licenses/uruntime/LICENSE",
             LSE_EMU to LSE_EMU,
-        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + gbe.map { it to it } + vr + gpuLoad + fexPreloads).filter { (asset, _) ->
+        ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + gbe.map { it to it } + speedhack.map { it to it } + vr + gpuLoad + fexPreloads).filter { (asset, _) ->
             val dir = asset.substringBeforeLast('/')
             runCatching { context.assets.list("linuxfs/$dir")?.contains(asset.substringAfterLast('/')) == true }.getOrDefault(false)
         }

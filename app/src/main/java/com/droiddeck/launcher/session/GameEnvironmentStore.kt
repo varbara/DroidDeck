@@ -113,6 +113,26 @@ object GameEnvironmentStore {
     }
 
     @Synchronized
+    fun setGameSpeed(context: Context, scope: String, speed: String?): GameEnvironment.Config {
+        val normalized = speed?.trim()?.takeIf(GameEnvironment::validGameSpeed)
+        val config = GameEnvironment.withScopeValue(read(context), scope, GameEnvironment.GAME_SPEED, normalized)
+        save(context, config)
+        return config
+    }
+
+    @Synchronized
+    fun setGameSpeedKey(context: Context, scope: String, key: String?): GameEnvironment.Config {
+        val normalized = key
+            ?.split(',')
+            ?.map { it.trim().uppercase() }
+            ?.joinToString(",")
+            ?.takeIf(GameEnvironment::validGameSpeedKey)
+        val config = GameEnvironment.withScopeValue(read(context), scope, GameEnvironment.GAME_SPEED_KEY, normalized)
+        save(context, config)
+        return config
+    }
+
+    @Synchronized
     fun setDefault(context: Context, scope: String, name: String, value: String): Boolean {
         val config = read(context)
         if (GameEnvironment.hasOverride(config, scope, name)) return false
