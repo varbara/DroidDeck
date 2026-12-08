@@ -10,6 +10,8 @@ import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
+import com.droiddeck.launcher.input.SecondScreenMode
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -213,21 +215,32 @@ object SessionPrefs {
     }
 
     fun setSecondScreenPanel(context: Context, desktop: Boolean, mode: String) {
-        prefs(context).edit().putString(secondScreenPanelKey(desktop), mode).apply()
+        val store = prefs(context)
+        val editor = store.edit()
+        // Keep per-game Dashboard tabs that still inherit the old global Dashboard.
+        // Save them in the same write that replaces that global preference.
+        if (!desktop && mode != "dashboard" && secondScreenPanel(context, desktop = false) == "dashboard") {
+            for ((key, value) in store.all) {
+                if (!key.startsWith("bottomPage.app.") || value !is String) continue
+                val panelKey = "secondScreenPanel.app." + key.removePrefix("bottomPage.app.")
+                if (!store.contains(panelKey)) {
+                    editor.putString(panelKey, SecondScreenMode.savedPanelId("dashboard", value))
+                }
+            }
+        }
+        editor.putString(secondScreenPanelKey(desktop), mode).apply()
     }
 
     private fun secondScreenPanelKey(desktop: Boolean) = if (desktop) "secondScreenPanel.desktop" else "secondScreenPanel.game"
 
-    fun gameSecondScreenPanel(context: Context, game: String): String? = prefs(context).getString("secondScreenPanel.app.$game", null)
+    fun gameSecondScreenPanel(context: Context, game: String, global: String? = null): String? = prefs(context).let {
+        val saved = it.getString("secondScreenPanel.app.$game", null)
+        val legacy = it.getString("bottomPage.app.$game", null)
+        SecondScreenMode.gamePanelId(saved, global, legacy)
+    }
 
     fun setGameSecondScreenPanel(context: Context, game: String, mode: String) {
         prefs(context).edit().putString("secondScreenPanel.app.$game", mode).apply()
-    }
-
-    fun gameBottomPage(context: Context, game: String): String? = prefs(context).getString("bottomPage.app.$game", null)
-
-    fun setGameBottomPage(context: Context, game: String, page: String) {
-        prefs(context).edit().putString("bottomPage.app.$game", page).apply()
     }
 
     /** The bottom screen's brightness in percent, or null to follow the system. */
@@ -293,12 +306,6 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("bottomHud", on).apply()
     }
 
-    fun bottomStripOnTabs(context: Context): Boolean = prefs(context).getBoolean("bottomStripTabs", true)
-
-    fun setBottomStripOnTabs(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("bottomStripTabs", on).apply()
-    }
-
     fun statsHud(context: Context): String? = prefs(context).getString("statsHud", null)
 
     fun setStatsHud(context: Context, id: String) {
@@ -321,6 +328,14 @@ object SessionPrefs {
 
     fun setTelemetryAuto(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("telemetryAuto", on).apply()
+    }
+
+    fun settingsSearches(context: Context): List<String> = runCatching {
+        JSONArray(prefs(context).getString("settingsSearches", null) ?: "[]").let { a -> List(a.length()) { a.getString(it) } }
+    }.getOrDefault(emptyList())
+
+    fun setSettingsSearches(context: Context, searches: List<String>) {
+        prefs(context).edit().putString("settingsSearches", JSONArray(searches).toString()).apply()
     }
 
     fun telemetryOff(context: Context): Set<String> = prefs(context).getStringSet("telemetryOff", null)?.toSet().orEmpty()
@@ -1600,7 +1615,7 @@ object SessionPrefs {
     )
 
     fun bootMovie(context: Context): String =
-        prefs(context).getString("bootMovie", BootMovie.DROIDDECK_30) ?: BootMovie.DROIDDECK_30
+        prefs(context).getString("bootMovie", BootMovie.DEFAULT) ?: BootMovie.DEFAULT
     fun setBootMovie(context: Context, id: String) { prefs(context).edit().putString("bootMovie", id).apply() }
     fun bootMovieSound(context: Context): Boolean = prefs(context).getBoolean("bootMovieSound", true)
     fun setBootMovieSound(context: Context, on: Boolean) { prefs(context).edit().putBoolean("bootMovieSound", on).apply() }
@@ -1814,6 +1829,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("innerGamerSpeed", speed.coerceIn(1, com.droiddeck.launcher.ui.Themes.RGB_SPEEDS)).apply()
     }
 
+    fun customRgbEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("customThemeRgb", false)
+
+    fun setCustomRgbEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("customThemeRgb", enabled).apply()
+    }
+
     fun setGradientColors(context: Context, primary: Int, secondary: Int) {
         prefs(context).edit().putInt("gradientPrimary", primary).putInt("gradientSecondary", secondary).apply()
     }
@@ -1904,12 +1926,8 @@ object SessionPrefs {
     const val FPS_LIMIT_OFF = 15
     const val FPS_LIMIT_MAX = 165
 
-    const val PIP_FPS = 30
-
-    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, pip: Boolean = false, hostCap: Int = 0): Int {
-        val limit = listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
-        return if (pip && mirrorRefreshLimit <= 0 && (limit <= 0 || limit > PIP_FPS)) PIP_FPS else limit
-    }
+    fun compositorFpsLimit(mirrorRefreshLimit: Int, sessionLimit: Int = 0, hostCap: Int = 0): Int =
+        listOf(mirrorRefreshLimit, sessionLimit, hostCap).filter { it > 0 }.minOrNull() ?: FPS_UNPACED
 
     fun layerFrameRate(ownLimit: Int, refreshHz: Float, blackFrameInsertion: Boolean): Float =
         if (ownLimit > 0 && !blackFrameInsertion) ownLimit.toFloat() else refreshHz

@@ -313,7 +313,7 @@ class DrawerActions(
     val gameSwapAvailable: Boolean = false,
     val gameSwapBuiltIn: Boolean = true,
     val onGameOnBottom: (Boolean) -> Unit = {},
-    val dashboardAvailable: Boolean = false,
+    val sessionPanelsAvailable: Boolean = false,
     val desktopAvailable: Boolean = false,
     val secondScreenDisplays: List<SecondScreenDisplay>,
     val selectedSecondScreenDisplay: Int,
@@ -414,6 +414,9 @@ class DrawerActions(
     val unfoldedControls: Boolean? = null,
     val adaptiveSticks: Boolean? = null,
     val onAdaptiveSticks: (Boolean) -> Unit = {},
+    /** dd-directcontroller's mode for the running game; null = the game does not use it. */
+    val directController: Boolean? = null,
+    val onDirectController: (Boolean) -> Unit = {},
     val showFloatingSteamControls: Boolean = false,
     val oscRearButtons: Boolean = false,
     val oscTrackpads: Boolean = false,
@@ -637,7 +640,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                     if (showPicker) Box(if (roomyHeader) Modifier.weight(1f) else Modifier) {
                         ScreenPickerChip(
                             ScreenPicker(
-                                secondScreenModes(a.secondScreenNone, com.droiddeck.launcher.session.SessionState.deckPad, a.dashboardAvailable, a.desktopAvailable),
+                                secondScreenModes(a.secondScreenNone, com.droiddeck.launcher.session.SessionState.deckPad, a.sessionPanelsAvailable, a.desktopAvailable),
                                 a.secondScreenMode, onPick = { host.open = null; a.onSecondScreenMode(it) },
                                 onMenu = if (docked) ({ host.open = null; a.onSelectMenuMode() }) else null, menuShown = docked,
                             ),
@@ -792,10 +795,12 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     val rumbleLabel = stringResource(R.string.ctrl_rumble)
     val airTriggers = a.airTriggers
     val airTriggersLabel = stringResource(R.string.air_triggers_title)
-    if (a.padType != null || c != null || airTriggers != null) SettingsGroup(
+    val directControllerLabel = stringResource(R.string.ctrl_direct_controller)
+    if (a.padType != null || c != null || airTriggers != null || a.directController != null) SettingsGroup(
         stringResource(R.string.input_device_settings), key = "controller-pad", tag = padTag,
         detail = summary(a.padType?.let { padTypes.labelOf(it) }, c?.let { "$rumbleLabel ${if (it.rumble) on else off}" },
-            airTriggers?.let { "$airTriggersLabel ${if (it.enabled) on else off}" }),
+            airTriggers?.let { "$airTriggersLabel ${if (it.enabled) on else off}" },
+            a.directController?.let { "$directControllerLabel ${if (it) on else off}" }),
     ) {
         a.padType?.let { type ->
             ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
@@ -803,6 +808,9 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         }
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
+        }
+        a.directController?.let {
+            ToggleRow(host, "direct-controller", directControllerLabel, null, it, chipModifier = track("direct-controller"), onChange = a.onDirectController)
         }
         airTriggers?.let {
             ActionRow(airTriggersLabel, if (it.enabled) on else off, stringResource(R.string.air_triggers_open), onAirTriggers,
@@ -1699,13 +1707,13 @@ private fun SteamVrRow(a: DrawerActions) {
     }
 }
 
-internal fun secondScreenModes(none: Boolean, deckPad: Boolean, dashboard: Boolean, desktop: Boolean,
+internal fun secondScreenModes(none: Boolean, deckPad: Boolean, sessionPanels: Boolean, desktop: Boolean,
     steam: Boolean = com.droiddeck.launcher.session.SessionState.mode == com.droiddeck.launcher.session.SessionService.MODE_STEAM): List<SecondScreenMode> =
     (if (none) listOf(SecondScreenMode.NONE) else emptyList()) + listOf(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.TERMINAL) +
         (if (deckPad) listOf(SecondScreenMode.DECK_CONTROLS) else emptyList()) + listOf(SecondScreenMode.CUSTOM_CONTROLS) +
-        (if (dashboard) listOf(SecondScreenMode.DASHBOARD) else emptyList()) +
-        (if (dashboard && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
-        (if (dashboard) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR) else emptyList()) +
+        (if (sessionPanels) SecondScreenMode.dashboardPanels else emptyList()) +
+        (if (sessionPanels && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
+        (if (sessionPanels) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR) else emptyList()) +
         (if (desktop) listOf(SecondScreenMode.DESKTOP) else emptyList())
 
 private val DRAWER_MIN_WIDTH = 300.dp
