@@ -252,12 +252,32 @@ object GitHubCompat {
         .replace(Regex("(?i)(bearer|token|password|secret|cookie)\\s*[:=]\\s*\\S+"), "$1=<redacted>")
 
     private fun issueIntent(title: String, label: String, body: String, fallbackNote: String): Intent {
-        val safeBody = if (body.length <= 7200) body else body.take(6600) + "\n\n...\n$fallbackNote"
-        val uri = Uri.parse(ISSUES_NEW).buildUpon()
+        val maxUrlLength = 6000
+        fun buildUri(candidate: String): Uri = Uri.parse(ISSUES_NEW).buildUpon()
             .appendQueryParameter("title", title)
             .appendQueryParameter("labels", label)
-            .appendQueryParameter("body", safeBody)
+            .appendQueryParameter("body", candidate)
             .build()
+
+        var uri = buildUri(body)
+        if (uri.toString().length > maxUrlLength) {
+            val suffix = "\n\n...\n$fallbackNote"
+            var low = 0
+            var high = body.length
+            var best = buildUri(fallbackNote)
+            while (low <= high) {
+                val mid = (low + high) / 2
+                val candidate = if (mid == 0) fallbackNote else body.take(mid) + suffix
+                val testUri = buildUri(candidate)
+                if (testUri.toString().length <= maxUrlLength) {
+                    best = testUri
+                    low = mid + 1
+                } else {
+                    high = mid - 1
+                }
+            }
+            uri = best
+        }
         return Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }
