@@ -482,6 +482,8 @@ static void ddh_drop_worker_binder(void) {
     g_cloexec_kept_count = 0;
 }
 
+static pid_t ddh_worker_pid(void) { return g_ddh_worker; }
+
 static void ddh_find_worker_binder(void) {
     const char *worker = getenv("DDH_WORKER_PID");
     if (!worker) return;
@@ -1771,9 +1773,11 @@ static int ddh_proc_state(pid_t pid, char *state, long *start, pid_t *ppid) {
     return 1;
 }
 
-// Reaps child if no wait will come for it: the forked child of a handed-off program (its program's
-// exit stays in the table for the program's own waits, as when a wait reaps it), or a child this
-// process adopted. 1 when it did.
+// Reaps child if no wait will come for it: the forked child of a handed-off program whose program
+// has already exited (its exit stays in the table for the program's own waits, as when a wait reaps
+// it; while the program is still running, the forked child stays in /proc so parents such as
+// gamescope can find and signal their live children on shutdown), or a child this process adopted.
+// 1 when it did.
 static int ddh_reap_unwaited(pid_t me, pid_t child) {
     char state = 0;
     long start = 0;
@@ -1782,7 +1786,19 @@ static int ddh_reap_unwaited(pid_t me, pid_t child) {
     struct ddh_entry *e = ddh_find(child);
     int32_t gen = e ? ddh_gen_of(e, child) : 0;
     if (gen) {
-        if (ddh_reaped(e) || call_orig_syscall(SYS_wait4, (unsigned long)child, 0, WNOHANG, 0, 0, 0) != child) return 0;
+        if (ddh_reaped(e)) return 0;
+        int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
+        int gone = st == DDH_EXITED;
+        if (!gone && st == DDH_HANDED) {
+            int32_t report[2];
+            uint64_t both = __atomic_load_n((uint64_t *)e->app, __ATOMIC_ACQUIRE);
+            memcpy(report, &both, sizeof(report));
+            int32_t real = __atomic_load_n(&e->real, __ATOMIC_ACQUIRE);
+            gone = (report[1] == child && report[1] != 0) ||
+                   (real > 0 && call_orig_syscall(SYS_kill, (unsigned long)real, 0, 0, 0, 0, 0) < 0 && errno == ESRCH);
+        }
+        if (!gone || ddh_gen_of(e, child) != gen) return 0;
+        if (call_orig_syscall(SYS_wait4, (unsigned long)child, 0, WNOHANG, 0, 0, 0) != child) return 0;
         ddh_mark_reaped(e, gen);
         return 1;
     }
