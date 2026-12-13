@@ -1463,6 +1463,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
         phantomGateBypassed = SessionPrefs.phantomGateBypassed(this)
         drivers.restartBlocked = ::runtimeChangesBlocked
