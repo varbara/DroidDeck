@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import filecmp
 import json
 import os
 import re
@@ -923,11 +924,86 @@ def expose_steam_for_desktop_exe(compatdata: str, steam_root: str) -> None:
                 f.write(translated)
 
 
+def is_mutable_nosteam_file(pfx: str, path: str) -> bool:
+    relative = os.path.normpath(os.path.relpath(path, pfx))
+    basename = os.path.basename(path).lower()
+    if basename.endswith((".reg", ".log", ".ini", ".tmp", ".lock", ".vdf", ".acf")):
+        return True
+    if basename in (".update-timestamp", "tracked_files", "version", "config_info"):
+        return True
+    if os.path.dirname(relative) in ("", "."):
+        return True
+    parts = relative.split(os.sep)
+    if parts and parts[0] == "dosdevices":
+        return True
+    for steam_dir in (os.path.join("drive_c", "Program Files (x86)", "Steam"),
+                      os.path.join("drive_c", "Program Files", "Steam")):
+        if relative == steam_dir or relative.startswith(steam_dir + os.sep):
+            return True
+    return False
+
+
+def dedupe_nosteam_prefix(steam_pfx: str, nosteam_pfx: str, save_subdirs) -> None:
+    drive_c = os.path.join(nosteam_pfx, "drive_c")
+    if not os.path.isdir(drive_c) or os.path.islink(drive_c):
+        return
+    skip_dirs = {os.path.normpath(os.path.join("drive_c", "users", "steamuser", subdir))
+                 for subdir in save_subdirs}
+    for dirpath, dirnames, filenames in os.walk(drive_c):
+        rel_dir = os.path.relpath(dirpath, nosteam_pfx)
+        kept = []
+        for name in dirnames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.normpath(os.path.join(rel_dir, name))
+            if rel in skip_dirs or os.path.islink(full):
+                continue
+            kept.append(name)
+        dirnames[:] = kept
+        for name in filenames:
+            dst = os.path.join(dirpath, name)
+            if os.path.islink(dst):
+                continue
+            rel = os.path.normpath(os.path.join(rel_dir, name))
+            if any(rel == skip or rel.startswith(skip + os.sep) for skip in skip_dirs):
+                continue
+            if is_mutable_nosteam_file(nosteam_pfx, dst):
+                continue
+            src = os.path.join(steam_pfx, rel)
+            if os.path.islink(src) or not os.path.isfile(src) or not os.path.isfile(dst):
+                continue
+            try:
+                src_stat = os.stat(src)
+                dst_stat = os.lstat(dst)
+            except OSError:
+                continue
+            if src_stat.st_dev != dst_stat.st_dev:
+                continue
+            if src_stat.st_ino == dst_stat.st_ino:
+                continue
+            if dst_stat.st_size <= 0 or src_stat.st_size != dst_stat.st_size:
+                continue
+            try:
+                if not filecmp.cmp(src, dst, shallow=False):
+                    continue
+            except OSError:
+                continue
+            tmp = dst + ".dd-hl-tmp"
+            try:
+                os.link(src, tmp)
+                os.replace(tmp, dst)
+            except OSError:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+
 def prepare_isolated_nosteam_prefix(steam_compatdata: str, nosteam_compatdata: str) -> None:
     save_subdirs = ("Documents", "Saved Games", "AppData/Local", "AppData/LocalLow", "AppData/Roaming")
     steam_pfx = os.path.join(steam_compatdata, "pfx")
     nosteam_pfx = os.path.join(nosteam_compatdata, "pfx")
     user_root = os.path.join("drive_c", "users", "steamuser")
+    marker = os.path.join(nosteam_compatdata, ".dd-hardlinked-v1")
     if os.path.isdir(steam_pfx) and not os.path.isdir(nosteam_pfx):
         os.makedirs(nosteam_compatdata, exist_ok=True)
         for name in ("version", "config_info", "tracked_files"):
@@ -941,14 +1017,30 @@ def prepare_isolated_nosteam_prefix(steam_compatdata: str, nosteam_compatdata: s
             return {name for name in names
                     if os.path.normpath(name if relative == "." else os.path.join(relative, name)) in skipped}
 
+        def link_or_copy(src, dst):
+            if not os.path.islink(src) and not is_mutable_nosteam_file(steam_pfx, src):
+                try:
+                    os.link(src, dst)
+                    return dst
+                except OSError:
+                    pass
+            shutil.copy2(src, dst)
+            return dst
+
         shutil.copytree(steam_pfx, nosteam_pfx, symlinks=True,
-                        ignore_dangling_symlinks=True, ignore=ignore)
+                        ignore_dangling_symlinks=True, ignore=ignore,
+                        copy_function=link_or_copy)
         for subdir in save_subdirs:
             steam_save_dir = os.path.join(steam_pfx, user_root, subdir)
             nosteam_save_dir = os.path.join(nosteam_pfx, user_root, subdir)
             os.makedirs(steam_save_dir, exist_ok=True)
             os.makedirs(os.path.dirname(nosteam_save_dir), exist_ok=True)
             os.symlink(steam_save_dir, nosteam_save_dir)
+        try:
+            with open(marker, "w") as f:
+                f.write("1\n")
+        except OSError:
+            pass
     elif os.path.isdir(steam_pfx) and os.path.isdir(nosteam_pfx):
         for subdir in save_subdirs:
             steam_save_dir = os.path.join(steam_pfx, user_root, subdir)
@@ -976,6 +1068,13 @@ def prepare_isolated_nosteam_prefix(steam_compatdata: str, nosteam_compatdata: s
                 shutil.rmtree(nosteam_save_dir)
             os.makedirs(os.path.dirname(nosteam_save_dir), exist_ok=True)
             os.symlink(steam_save_dir, nosteam_save_dir)
+        if not os.path.exists(marker):
+            dedupe_nosteam_prefix(steam_pfx, nosteam_pfx, save_subdirs)
+            try:
+                with open(marker, "w") as f:
+                    f.write("1\n")
+            except OSError:
+                pass
     else:
         os.makedirs(nosteam_compatdata, exist_ok=True)
 

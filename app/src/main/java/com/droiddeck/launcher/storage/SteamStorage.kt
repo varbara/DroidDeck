@@ -153,7 +153,13 @@ object SteamStorage {
         fun isDefault(tool: String): Boolean = mappings["0"] == key(tool)
     }
 
-    fun leftoverId(name: String): Int? = name.toLongOrNull()?.takeIf { it in 1 until (1L shl 31) }?.toInt()
+    const val NOSTEAM_SUFFIX = "-nosteam"
+
+    private fun appIdPart(name: String): String = name.removeSuffix(NOSTEAM_SUFFIX)
+
+    fun basePrefixName(name: String): String = appIdPart(name)
+
+    fun leftoverId(name: String): Int? = appIdPart(name).toLongOrNull()?.takeIf { it in 1 until (1L shl 31) }?.toInt()
 
     fun shortcutId(name: String): Long? = name.toLongOrNull()
         ?.takeIf { it in Int.MIN_VALUE until 0 || it in (1L shl 31) until (1L shl 32) }?.and(0xFFFFFFFFL)

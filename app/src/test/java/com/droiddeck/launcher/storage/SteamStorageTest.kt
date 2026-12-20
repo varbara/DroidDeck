@@ -179,6 +179,8 @@ class SteamStorageTest {
         assertNull(SteamStorage.leftoverId("-1768546955"))
         assertNull(SteamStorage.leftoverId("pfx"))
         assertEquals(452280, SteamStorage.leftoverId("452280"))
+        assertEquals(1034860, SteamStorage.leftoverId("1034860-nosteam"))
+        assertNull(SteamStorage.leftoverId("0-nosteam"))
     }
 
     @Test fun shortcutIdsReadBothSignedAndUnsignedFolderNames() {

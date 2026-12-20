@@ -100,8 +100,8 @@ object StorageScan {
     private class Walker(
         private val list: (File) -> Array<String>? = { it.list() },
         private val vanished: (File) -> Boolean = ::vanished,
+        private val seenInodes: MutableSet<Pair<Long, Long>> = HashSet(),
     ) {
-        private val seen = HashSet<Long>()
         val known = HashMap<String, Long>()
         /** Something other than an entry vanishing mid-walk could not be read, so the total is short. */
         var failed = false
@@ -116,7 +116,7 @@ object StorageScan {
                 return 0
             }
             if (st.st_nlink > 1 && !OsConstants.S_ISDIR(st.st_mode)) {
-                if (!seen.add(st.st_ino xor (st.st_dev shl 40))) return 0
+                if (!seenInodes.add(st.st_dev to st.st_ino)) return 0
             }
             var total = st.st_blocks * 512
             if (OsConstants.S_ISDIR(st.st_mode)) {
@@ -258,8 +258,11 @@ object StorageScan {
                 val gameBytes = if (sizeKey == null) gameDir?.let { walker.measure(it) } ?: 0 else measured?.get(0) ?: -1
                 val workshop = if (sizeKey == null) workshopDir?.let { walker.measure(it) } ?: 0 else measured?.get(1) ?: -1
                 val compatRoot = File(lib.data, "steamapps/compatdata").takeIf { it.isDirectory } ?: File(lib.root, "steamapps/compatdata")
-                val prefixDir = File(compatRoot, m.appId.toString()).takeIf { it.isDirectory }
-                val prefix = prefixDir?.let { walker.measure(it) } ?: 0
+                val basePrefix = File(compatRoot, m.appId.toString()).takeIf { it.isDirectory }
+                val nosteamPrefix = File(compatRoot, "${m.appId}${SteamStorage.NOSTEAM_SUFFIX}").takeIf { it.isDirectory }
+                val prefixDir = basePrefix ?: nosteamPrefix
+                val prefixDirs = listOfNotNull(basePrefix, nosteamPrefix)
+                val prefix = prefixDirs.sumOf { walker.measure(it) }
                 val shaderDirs = ((listOf(lib) + libs.filter { it !== lib && it.x64 == lib.x64 }).map { it.data } + libraryDataRoots)
                     .map { File(it, "steamapps/shadercache/${m.appId}") }.filter { it.isDirectory }.distinctBy { canonical(it) }
                 val shaders = shaderDirs.filter { countedShaders.add(canonical(it)) }.sumOf { walker.measure(it) }
@@ -297,15 +300,16 @@ object StorageScan {
             if (!everyLibraryRead) break
             val everyId = clientIds[lib.x64].orEmpty()
             val prefixes = File(lib.data, "steamapps/compatdata").listFiles().orEmpty()
-                .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }.toMap()
+                .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }
+                .groupBy({ it.first }, { it.second })
             val caches = File(lib.data, "steamapps/shadercache").listFiles().orEmpty()
                 .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }.toMap()
             val ids = (prefixes.keys + caches.keys).sorted()
             val safeById = HashMap<Int, Boolean>(ids.size)
             val unsafeIds = ArrayList<Int>()
             for (id in ids) {
-                val prefix = prefixes[id]
-                val safe = prefix == null || SteamStorage.isStubPrefix(prefix)
+                val dirs = prefixes[id].orEmpty()
+                val safe = dirs.all { SteamStorage.isStubPrefix(it) }
                 safeById[id] = safe
                 if (!safe) unsafeIds.add(id)
             }
@@ -317,13 +321,21 @@ object StorageScan {
                 )
             }.getOrDefault(emptyMap())
             for (id in ids) {
-                val prefix = prefixes[id]
+                val dirs = prefixes[id].orEmpty()
                 val cache = caches[id]
-                val prefixBytes = prefix?.let { walker.measure(it) } ?: 0
-                val bytes = prefixBytes + (cache?.let { walker.measure(it) } ?: 0)
                 val safe = safeById.getValue(id)
                 val name = if (safe) null else infos[id]?.name?.ifEmpty { null }
-                leftovers.add(Leftover(id.toLong(), prefix, cache, bytes, safe, name = name, prefixBytes = prefixBytes))
+                if (dirs.isEmpty()) {
+                    val cacheBytes = cache?.let { walker.measure(it) } ?: 0
+                    leftovers.add(Leftover(id.toLong(), null, cache, cacheBytes, safe, name = name))
+                } else {
+                    dirs.forEachIndexed { index, prefix ->
+                        val prefixBytes = walker.measure(prefix)
+                        val ownCache = if (index == 0) cache else null
+                        val cacheBytes = ownCache?.let { walker.measure(it) } ?: 0
+                        leftovers.add(Leftover(id.toLong(), prefix, ownCache, prefixBytes + cacheBytes, safe, name = name, prefixBytes = prefixBytes))
+                    }
+                }
             }
         }
 

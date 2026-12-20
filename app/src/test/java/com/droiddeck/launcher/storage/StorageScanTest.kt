@@ -128,4 +128,37 @@ class StorageScanTest {
         assertEquals("Dragon's Dogma 2", byId.getValue(2054970L).name)
         assertEquals(null, byId.getValue(99999L).name)
     }
+
+    @Test fun nosteamPrefixIsCountedOnceWithInstalledGame() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val arm = SessionPrefs.steamRoot(app, "arm64")
+        val appId = 1034860
+        File(arm, "steamapps/appmanifest_$appId.acf").writeText(manifest(appId, "Example"))
+        val base = File(arm, "steamapps/compatdata/$appId").apply { mkdirs() }
+        val nosteam = File(arm, "steamapps/compatdata/$appId-nosteam").apply { mkdirs() }
+        val shared = File(base, "pfx/shared.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(256 * 1024)) }
+        val link = File(nosteam, "pfx/shared.bin").apply { parentFile!!.mkdirs() }
+        java.nio.file.Files.createLink(link.toPath(), shared.toPath())
+        File(nosteam, "pfx/extra.bin").writeBytes(ByteArray(64 * 1024))
+
+        val combined = StorageScan.measure(base) + StorageScan.measure(nosteam) - StorageScan.measure(shared)
+        val report = StorageScan.scan(app)
+        val game = report.games.single { it.appId == appId }
+        assertEquals(combined, game.prefix)
+        assertTrue(game.prefix < StorageScan.measure(base) + StorageScan.measure(nosteam))
+        assertTrue(report.leftovers.none { it.appId == appId.toLong() })
+        assertTrue(report.kept.none { it.dir == base || it.dir == nosteam })
+    }
+
+    @Test fun nosteamPrefixWithoutInstalledGameIsALeftover() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val arm = SessionPrefs.steamRoot(app, "arm64")
+        val nosteam = File(arm, "steamapps/compatdata/1034860-nosteam").apply { mkdirs() }
+        File(nosteam, "pfx/user.reg").apply { parentFile!!.mkdirs(); writeText("x") }
+
+        val report = StorageScan.scan(app)
+        val leftover = report.leftovers.single { it.appId == 1034860L }
+        assertEquals(nosteam, leftover.prefix)
+        assertTrue(report.kept.none { it.dir == nosteam })
+    }
 }

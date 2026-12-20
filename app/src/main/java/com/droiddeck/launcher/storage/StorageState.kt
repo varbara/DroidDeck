@@ -260,7 +260,11 @@ object StorageState {
     fun resetPrefix(context: Context, game: GameUsage) = act(context, "prefix-${game.appId}", { _, fresh ->
         val dir = fresh.games.firstOrNull { it.appId == game.appId && it.x64 == game.x64 && it.prefixDir?.path == game.prefixDir?.path }
             ?.prefixDir ?: error("prefix not found")
-        check(FileOps.delete(dir)) { "cannot delete $dir" }
+        val dirs = dir.parentFile?.let {
+            listOf(dir, File(it, game.appId.toString()), File(it, "${game.appId}${SteamStorage.NOSTEAM_SUFFIX}"))
+        } ?: listOf(dir)
+        val targets = dirs.distinctBy { it.path }.filter { it.exists() }
+        check(targets.isNotEmpty() && targets.all { FileOps.delete(it) }) { "cannot delete ${targets.joinToString()}" }
         true
     })
 
