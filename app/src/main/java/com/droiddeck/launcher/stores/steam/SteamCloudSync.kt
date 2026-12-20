@@ -3,7 +3,10 @@ package com.droiddeck.launcher.stores.steam
 import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.session.GameEnvironmentStore
+import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.storage.SteamStorage
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ExecutionException
@@ -54,6 +57,33 @@ object SteamCloudSync {
         return out
     }
 
+    private val SHARED_SLUG = Regex("[^A-Za-z0-9._-]+")
+
+    private fun sharedSlug(tool: String): String =
+        "shared-" + tool.replace(SHARED_SLUG, "_").trim('_').ifEmpty { "default" }
+
+    private fun matchesSelectedTool(dir: File, selected: ProtonDefault.GameChoice?): Boolean {
+        val tool = selected?.dir?.takeIf { it.isNotBlank() } ?: return false
+        if (dir.name == sharedSlug(tool) || dir.name.removePrefix("shared-") == tool) return true
+        val marker = File(dir, ".dd-shared-prefix").takeIf { it.isFile } ?: return false
+        val marked = runCatching { JSONObject(marker.readText()).optString("tool") }.getOrNull().orEmpty()
+        return marked.isNotEmpty() && (marked == tool || sharedSlug(marked) == sharedSlug(tool))
+    }
+
+    internal fun resolveCompatDir(context: Context, appId: Int, compatRoot: File, override: File? = null): File {
+        if (override != null && override.path.isNotBlank()) return override
+        val perGame = File(compatRoot, appId.toString())
+        if (!GameEnvironmentStore.gameSharedPrefix(context, appId.toString())) return perGame
+        val shared = compatRoot.listFiles().orEmpty().filter {
+            it.isDirectory && (SteamStorage.isSharedPrefixName(it.name) || File(it, ".dd-shared-prefix").isFile)
+        }
+        if (shared.isEmpty()) return perGame
+        val selected = runCatching { ProtonDefault.gameChoice(context, appId.toString()) }.getOrNull()
+        return shared.firstOrNull { matchesSelectedTool(it, selected) }
+            ?: shared.maxByOrNull { it.lastModified() }
+            ?: perGame
+    }
+
     private fun resolve(
         context: Context,
         appId: Int,
@@ -61,20 +91,22 @@ object SteamCloudSync {
         compatDirOverride: File? = null,
     ): Paths? {
         val steamRoot = SessionPrefs.steamRoot(context, SessionPrefs.activeSteamClientArch(context))
+        val override = compatDirOverride?.takeIf { it.path.isNotBlank() }
         for (library in libraries(context, steamRoot)) {
             val acf = File(library, "steamapps/appmanifest_$appId.acf")
             if (!acf.isFile) continue
             val text = runCatching { acf.readText() }.getOrNull() ?: continue
             val installDir = INSTALL_DIR.find(text)?.groupValues?.get(1)?.let(::unescape)?.trim()
                 ?.takeIf { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it } ?: continue
+            val compatRoot = File(library, "steamapps/compatdata")
             return Paths(
                 steamRoot.absolutePath,
                 File(library, "steamapps/common/$installDir").absolutePath,
-                File(library, "steamapps/compatdata/$appId").absolutePath,
+                resolveCompatDir(context, appId, compatRoot, override).absolutePath,
             )
         }
         if (installDirOverride != null) {
-            val compat = compatDirOverride ?: File(steamRoot, "steamapps/compatdata/$appId")
+            val compat = resolveCompatDir(context, appId, File(steamRoot, "steamapps/compatdata"), override)
             return Paths(steamRoot.absolutePath, installDirOverride.absolutePath, compat.absolutePath)
         }
         return null

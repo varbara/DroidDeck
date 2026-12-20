@@ -808,6 +808,23 @@ class ProtonRunTest(Temp):
         self.assertEqual(env["DROIDDECK_DESKTOP_PROGRAM"], str(program))
         self.assertTrue((self.root / "steamapps/compatdata/shared-droiddeck-proton-11-arm64").is_dir())
 
+    def test_shared_prefix_merges_saves_and_bridges_both_ways(self):
+        self.write("Steam/appcache/appinfo.vdf", appinfo({413150: STARDEW}))
+        self.game("413150", "Stardew Valley", "Stardew Valley.exe")
+        roaming = "pfx/drive_c/users/steamuser/AppData/Roaming"
+        old_root = self.root / "steamapps/compatdata/413150" / roaming
+        self.write("Steam/steamapps/compatdata/413150/%s/GRANDIA1/Saves/0/save.bin" % roaming, b"saved")
+        shared_root = self.root / "steamapps/compatdata/shared-droiddeck-proton-11-arm64" / roaming
+        code, calls, _ = self.run_main(["--app", "413150"])
+        self.assertIsNone(code)
+        self.assertEqual((shared_root / "GRANDIA1/Saves/0/save.bin").read_bytes(), b"saved")
+        self.assertTrue(old_root.is_symlink())
+        self.assertEqual(os.path.realpath(old_root), os.path.realpath(shared_root))
+        (shared_root / "from-steam.bin").write_bytes(b"steam")
+        self.assertEqual((old_root / "from-steam.bin").read_bytes(), b"steam")
+        (old_root / "from-game.bin").write_bytes(b"game")
+        self.assertEqual((shared_root / "from-game.bin").read_bytes(), b"game")
+
     def run_main(self, argv):
         self.depot()
         calls, dirs = [], []

@@ -309,39 +309,57 @@ try:
         json.dump({"tool": tool}, f)
 except OSError:
     sys.exit(0)
-marker = os.path.join(shared, ".dd-migrated-" + appid)
 old_pfx = os.path.join(data, "pfx")
-if not os.path.exists(marker) and os.path.isdir(old_pfx):
+if os.path.isdir(old_pfx):
+    shared_pfx = os.path.join(shared, "pfx")
     user_root = os.path.join("drive_c", "users", "steamuser")
     for subdir in ("Documents", "Saved Games", "AppData/Local", "AppData/LocalLow", "AppData/Roaming"):
-        source_root = os.path.join(old_pfx, user_root, subdir)
-        if not os.path.isdir(source_root) or os.path.islink(source_root):
+        shared_save = os.path.join(shared_pfx, user_root, subdir)
+        old_save = os.path.join(old_pfx, user_root, subdir)
+        try:
+            os.makedirs(shared_save, exist_ok=True)
+        except OSError:
             continue
-        destination_root = os.path.join(shared, "pfx", user_root, subdir)
-        for dirpath, dirnames, filenames in os.walk(source_root, onerror=lambda error: None):
-            dirnames[:] = [name for name in dirnames if name != "GSE Saves" and not os.path.islink(os.path.join(dirpath, name))]
-            relative = os.path.relpath(dirpath, source_root)
-            destination_dir = destination_root if relative == "." else os.path.join(destination_root, relative)
-            try:
-                os.makedirs(destination_dir, exist_ok=True)
-            except OSError:
-                continue
-            for name in filenames:
-                source = os.path.join(dirpath, name)
-                destination = os.path.join(destination_dir, name)
+        if os.path.islink(old_save) and os.path.realpath(old_save) == os.path.realpath(shared_save):
+            continue
+        if os.path.isdir(old_save) and not os.path.islink(old_save):
+            failed = []
+            for dirpath, dirnames, filenames in os.walk(old_save, onerror=failed.append):
+                relative = os.path.relpath(dirpath, old_save)
+                destination_dir = shared_save if relative == "." else os.path.join(shared_save, relative)
                 try:
-                    if os.path.islink(source) or os.path.islink(destination):
-                        continue
-                    if os.path.exists(destination) and os.stat(source).st_mtime <= os.stat(destination).st_mtime:
-                        continue
-                    shutil.copy2(source, destination)
-                except OSError:
+                    os.makedirs(destination_dir, exist_ok=True)
+                except OSError as exc:
+                    failed.append(exc)
                     continue
-    try:
-        with open(marker, "w", encoding="utf-8") as f:
-            f.write(appid)
-    except OSError:
-        pass
+                for name in filenames:
+                    source = os.path.join(dirpath, name)
+                    destination = os.path.join(destination_dir, name)
+                    try:
+                        if os.path.exists(destination) and os.stat(source).st_mtime <= os.stat(destination).st_mtime:
+                            continue
+                        shutil.copy2(source, destination)
+                    except OSError as exc:
+                        failed.append(exc)
+                        continue
+            if not failed:
+                try:
+                    shutil.rmtree(old_save)
+                    os.symlink(shared_save, old_save)
+                except OSError:
+                    pass
+        elif os.path.islink(old_save):
+            try:
+                os.unlink(old_save)
+                os.symlink(shared_save, old_save)
+            except OSError:
+                pass
+        else:
+            try:
+                os.makedirs(os.path.dirname(old_save), exist_ok=True)
+                os.symlink(shared_save, old_save)
+            except OSError:
+                pass
 print(shared)
 PY
 )
