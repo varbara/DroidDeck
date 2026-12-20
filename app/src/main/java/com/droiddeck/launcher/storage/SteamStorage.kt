@@ -17,6 +17,9 @@ object SteamStorage {
     const val ARM_TOOL = "droiddeck-proton-arm64"
     const val ARM_11_TOOL = "droiddeck-proton-11-arm64"
 
+    const val SHARED_PREFIX_PREFIX = "shared-"
+    fun isSharedPrefixName(name: String): Boolean = name.startsWith(SHARED_PREFIX_PREFIX)
+
     private val VALVE_TOOLS = setOf(
         858280, 961940, 1054830, 1113280, 1245040, 1420170, 1493710, 1580130, 1887720, 2180100, 2348590,
         2805730, 3029110, 3658110, 4183110, 4628710, 4690330,

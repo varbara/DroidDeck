@@ -300,7 +300,10 @@ object StorageScan {
             if (!everyLibraryRead) break
             val everyId = clientIds[lib.x64].orEmpty()
             val prefixes = File(lib.data, "steamapps/compatdata").listFiles().orEmpty()
-                .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }
+                .mapNotNull { f ->
+                    val shared = SteamStorage.isSharedPrefixName(f.name) || File(f, ".dd-shared-prefix").isFile
+                    SteamStorage.leftoverId(f.name)?.takeIf { !shared && it !in everyId && f.isDirectory }?.let { it to f }
+                }
                 .groupBy({ it.first }, { it.second })
             val caches = File(lib.data, "steamapps/shadercache").listFiles().orEmpty()
                 .mapNotNull { f -> SteamStorage.leftoverId(f.name)?.takeIf { it !in everyId && f.isDirectory }?.let { it to f } }.toMap()
@@ -384,7 +387,11 @@ object StorageScan {
         phase("added games and shortcuts")
         val kept = ArrayList<KeptPrefix>()
         for (lib in libs) {
-            val dirs = File(lib.data, "steamapps/compatdata").listFiles().orEmpty().filter { it.isDirectory && SteamStorage.leftoverId(it.name) == null }
+            val sharedUsers = games.filter { it.x64 == lib.x64 }.map { it.name }.sorted()
+            val dirs = File(lib.data, "steamapps/compatdata").listFiles().orEmpty().filter {
+                it.isDirectory && (SteamStorage.leftoverId(it.name) == null ||
+                    SteamStorage.isSharedPrefixName(it.name) || File(it, ".dd-shared-prefix").isFile)
+            }
             val caches = File(lib.data, "steamapps/shadercache").listFiles().orEmpty()
                 .mapNotNull { f -> SteamStorage.shortcutId(f.name)?.takeIf { f.isDirectory }?.let { it to f } }.toMap()
             for (dir in dirs) {
@@ -392,7 +399,9 @@ object StorageScan {
                 val id = SteamStorage.shortcutId(dir.name)
                 val cache = id?.let { caches[it] }
                 val cacheBytes = cache?.let { walker.measure(it) } ?: 0
+                val shared = SteamStorage.isSharedPrefixName(dir.name) || File(dir, ".dd-shared-prefix").isFile
                 when {
+                    shared -> kept.add(KeptPrefix(dir, PrefixOwner.SHARED, null, bytes, lib.label, lib.x64, sharedUsers))
                     dir.name == "0" -> kept.add(KeptPrefix(dir, PrefixOwner.SHARED, null, bytes, lib.label, lib.x64))
                     id != null && (id in launchers || id in users) -> kept.add(KeptPrefix(dir, PrefixOwner.LAUNCHER,
                         launchers[id] ?: live[id]?.ifEmpty { null }, bytes, lib.label, lib.x64, users[id].orEmpty().toList(), cache, cacheBytes))

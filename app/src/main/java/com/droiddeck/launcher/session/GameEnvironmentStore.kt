@@ -90,6 +90,17 @@ object GameEnvironmentStore {
         save(context, config)
         return config
     }
+    @Synchronized
+    fun gameSharedPrefix(context: Context, scope: String): Boolean =
+        GameEnvironment.gameSharedPrefix(read(context), scope)
+
+    @Synchronized
+    fun setGameSharedPrefix(context: Context, scope: String, enabled: Boolean): GameEnvironment.Config {
+        val config = GameEnvironment.withGameSharedPrefix(read(context), scope, enabled)
+        save(context, config)
+        return config
+    }
+
 
     @Synchronized
     fun setGameDirectController(context: Context, scope: String, on: Boolean): GameEnvironment.Config {

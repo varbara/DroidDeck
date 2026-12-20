@@ -173,6 +173,11 @@ class SteamStorageTest {
         assertTrue(SteamStorage.x64ClientPresent(bare))
     }
 
+    @Test fun recognizesSharedPrefixNames() {
+        assertTrue(SteamStorage.isSharedPrefixName("shared-DroidDeck-Proton-11"))
+        assertFalse(SteamStorage.isSharedPrefixName("1034860"))
+    }
+
     @Test fun leftoverIdsSkipTheSharedPrefixAndShortcuts() {
         assertNull(SteamStorage.leftoverId("0"))
         assertNull(SteamStorage.leftoverId("3207321049"))

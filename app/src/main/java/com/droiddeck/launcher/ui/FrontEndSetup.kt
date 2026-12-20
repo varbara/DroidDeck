@@ -1289,6 +1289,7 @@ internal class GameSettingsState(
     var config by mutableStateOf(runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull())
     var saving by mutableStateOf(false)
     val noSteam: Boolean get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameNoSteam(it, scope, defaultNoSteam) } == true
+    val sharedPrefix: Boolean get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameSharedPrefix(it, scope) } ?: true
 
     fun save(change: (android.content.Context) -> com.droiddeck.launcher.core.GameEnvironment.Config?) {
         if (saving) return
@@ -1352,6 +1353,7 @@ internal fun GameSettingsMenus(
     val scope = state.scope
     val current = state.config
     val noSteam = state.noSteam
+    val sharedPrefix = state.sharedPrefix
     val fex = current?.let { runCatching { com.droiddeck.launcher.core.GameEnvironment.gameFexPreset(it, scope) }.getOrNull() }
     val sync = current?.let { runCatching { com.droiddeck.launcher.core.GameEnvironment.gameSync(it, scope) }.getOrNull() }
     val ready = current != null && !state.saving
@@ -1456,6 +1458,11 @@ internal fun GameSettingsMenus(
             detail = stringResource(R.string.game_no_steam_detail), focusRequester = first) {
             val on = !noSteam
             save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameNoSteam(it, scope, on) }
+        }
+        MenuItem(stringResource(R.string.game_shared_prefix_title), checked = sharedPrefix, enabled = ready,
+            detail = stringResource(R.string.game_shared_prefix_summary)) {
+            val on = !sharedPrefix
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameSharedPrefix(it, scope, on) }
         }
         if (noSteam) MenuItem(
             stringResource(R.string.game_res_title), checked = false, enabled = ready,

@@ -150,6 +150,25 @@ class StorageScanTest {
         assertTrue(report.kept.none { it.dir == base || it.dir == nosteam })
     }
 
+    @Test fun sharedPrefixIsReportedOnceAndNotCountedPerGame() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val arm = SessionPrefs.steamRoot(app, "arm64")
+        val appId = 1034860
+        File(arm, "steamapps/appmanifest_$appId.acf").writeText(manifest(appId, "Example"))
+        File(arm, "steamapps/common/Example").mkdirs()
+        val shared = File(arm, "steamapps/compatdata/shared-DroidDeck-Proton-11").apply { mkdirs() }
+        File(shared, "pfx/shared.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(64 * 1024)) }
+
+        val report = StorageScan.scan(app)
+        val kept = report.kept.filter { it.dir == shared }
+        assertEquals(1, kept.size)
+        assertEquals(PrefixOwner.SHARED, kept.single().owner)
+        assertEquals(StorageScan.measure(shared), kept.single().bytes)
+        assertEquals(listOf("Example"), kept.single().users)
+        assertTrue(report.leftovers.none { it.prefix == shared })
+        assertEquals(0L, report.games.single { it.appId == appId }.prefix)
+    }
+
     @Test fun nosteamPrefixWithoutInstalledGameIsALeftover() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val arm = SessionPrefs.steamRoot(app, "arm64")

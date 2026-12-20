@@ -261,6 +261,7 @@ object StorageState {
     fun resetPrefix(context: Context, game: GameUsage) = act(context, "prefix-${game.appId}", { _, fresh ->
         val dir = fresh.games.firstOrNull { it.appId == game.appId && it.x64 == game.x64 && it.prefixDir?.path == game.prefixDir?.path }
             ?.prefixDir ?: error("prefix not found")
+        check(!SteamStorage.isSharedPrefixName(dir.name) && !File(dir, ".dd-shared-prefix").exists()) { "cannot reset shared prefix from per-game action" }
         val dirs = dir.parentFile?.let {
             listOf(dir, File(it, game.appId.toString()), File(it, "${game.appId}${SteamStorage.NOSTEAM_SUFFIX}"))
         } ?: listOf(dir)

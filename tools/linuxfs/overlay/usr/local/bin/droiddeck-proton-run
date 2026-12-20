@@ -647,6 +647,113 @@ def configured_game_language(scopes):
     return None
 
 
+SAVE_SUBDIRS = ("Documents", "Saved Games", "AppData/Local", "AppData/LocalLow", "AppData/Roaming")
+
+
+def shared_prefix_slug(tool_name):
+    clean = re.sub(r"[^A-Za-z0-9._-]+", "_", tool_name or "").strip("_")
+    return "shared-" + clean if clean else "shared-default"
+
+
+def is_shared_prefix_dir(path):
+    if not path:
+        return False
+    cleaned = path.rstrip(os.sep)
+    return (os.path.basename(cleaned).startswith("shared-") or
+            os.path.isfile(os.path.join(path, ".dd-shared-prefix")))
+
+
+def shared_prefix_flag(value):
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    return str(value).strip() != "0"
+
+
+def shared_prefix_enabled(target, extra_scopes, env):
+    value = env.get("DROIDDECK_SHARED_PREFIX")
+    if value == "0":
+        return False
+    if value == "1":
+        return True
+    try:
+        with open(os.path.join(HOME, ".config", "droiddeck", "game-environment.json"), encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError, AttributeError):
+        config = None
+    if not isinstance(config, dict):
+        return True
+    games = config.get("games")
+    if isinstance(games, dict):
+        for scope in [str(target.appid)] + list(extra_scopes):
+            entry = games.get(str(scope))
+            if not isinstance(entry, dict):
+                continue
+            flag = shared_prefix_flag(entry.get("DROIDDECK_SHARED_PREFIX"))
+            if flag is not None:
+                return flag
+    shared = config.get("shared")
+    if isinstance(shared, dict):
+        flag = shared_prefix_flag(shared.get("DROIDDECK_SHARED_PREFIX"))
+        if flag is not None:
+            return flag
+    return True
+
+
+def migrate_saves_to_shared_prefix(old_compatdata, shared_compatdata, appid, tool_name):
+    try:
+        os.makedirs(shared_compatdata, exist_ok=True)
+        with open(os.path.join(shared_compatdata, ".dd-shared-prefix"), "w", encoding="utf-8") as f:
+            json.dump({"tool": tool_name}, f)
+    except OSError as exc:
+        say("shared-prefix: could not prepare %s (%s)" % (shared_compatdata, exc))
+        return
+    marker = os.path.join(shared_compatdata, ".dd-migrated-%s" % appid)
+    old_pfx = os.path.join(old_compatdata, "pfx")
+    if os.path.exists(marker) or not os.path.isdir(old_pfx):
+        return
+    if os.path.abspath(old_compatdata) == os.path.abspath(shared_compatdata):
+        try:
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write(str(appid))
+        except OSError:
+            pass
+        return
+    shared_pfx = os.path.join(shared_compatdata, "pfx")
+    user_root = os.path.join("drive_c", "users", "steamuser")
+    for subdir in SAVE_SUBDIRS:
+        source_root = os.path.join(old_pfx, user_root, subdir)
+        if not os.path.isdir(source_root) or os.path.islink(source_root):
+            continue
+        destination_root = os.path.join(shared_pfx, user_root, subdir)
+        for dirpath, dirnames, filenames in os.walk(source_root, onerror=lambda _error: None):
+            dirnames[:] = [name for name in dirnames
+                           if name != "GSE Saves" and not os.path.islink(os.path.join(dirpath, name))]
+            relative = os.path.relpath(dirpath, source_root)
+            destination_dir = destination_root if relative == "." else os.path.join(destination_root, relative)
+            try:
+                os.makedirs(destination_dir, exist_ok=True)
+            except OSError:
+                continue
+            for name in filenames:
+                source = os.path.join(dirpath, name)
+                destination = os.path.join(destination_dir, name)
+                try:
+                    if os.path.islink(source) or os.path.islink(destination):
+                        continue
+                    if os.path.exists(destination) and os.stat(source).st_mtime <= os.stat(destination).st_mtime:
+                        continue
+                    shutil.copy2(source, destination)
+                except OSError:
+                    continue
+    try:
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write(str(appid))
+    except OSError as exc:
+        say("shared-prefix: could not write migration marker (%s)" % exc)
+
+
 def resolve_game_language(target, extra_scopes=()):
     settings = None
     try:
@@ -1090,18 +1197,23 @@ def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
         say("steam-emu: no ColdClientLoader runtime found")
         return None
     compat = target.compatdata
+    nested_loader = False
     if target.kind == "steam":
-        compat = f"{target.compatdata}-nosteam"
-        try:
-            prepare_isolated_nosteam_prefix(target.compatdata, compat)
-        except Exception as exc:
-            say("steam-emu: could not prepare isolated prefix (%s)" % exc)
+        if is_shared_prefix_dir(target.compatdata):
+            compat = target.compatdata
+            nested_loader = True
+        else:
+            compat = f"{target.compatdata}-nosteam"
+            try:
+                prepare_isolated_nosteam_prefix(target.compatdata, compat)
+            except Exception as exc:
+                say("steam-emu: could not prepare isolated prefix (%s)" % exc)
         env["STEAM_COMPAT_DATA_PATH"] = compat
     is64 = pe_is_64bit(program)
     if is64 is None:
         is64 = any(low == "steam_api64.dll" for _, low in dlls)
     loader_name = "steamclient_loader_x64.exe" if is64 else "steamclient_loader_x86.exe"
-    loader_dir = os.path.join(compat, "dd-gbe")
+    loader_dir = os.path.join(compat, "dd-gbe", str(target.appid)) if nested_loader else os.path.join(compat, "dd-gbe")
     loader_exe = os.path.join(loader_dir, loader_name)
     source_loader = os.path.join(gbe, loader_name)
     try:
@@ -1253,9 +1365,14 @@ def main(argv):
         say(missing_proton(root))
         return 69
     folder, command = available[name]
+    if target.kind == "steam" and shared_prefix_enabled(target, extra_scopes, os.environ):
+        old_compat = target.compatdata
+        target.compatdata = os.path.join(os.path.dirname(old_compat), shared_prefix_slug(name))
+        migrate_saves_to_shared_prefix(old_compat, target.compatdata, target.appid, name)
     os.makedirs(target.compatdata, exist_ok=True)
     env = environment(os.environ, target, folder, root, window, game_id)
     env.update(extra)
+    env["DD_REAL_APP_ID"] = str(target.appid)
     if app is None and verb == VERB:
         env["DROIDDECK_DESKTOP_PROGRAM"] = program
         if target.kind != "steam":

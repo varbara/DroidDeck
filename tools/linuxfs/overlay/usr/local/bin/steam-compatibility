@@ -153,7 +153,16 @@ dd_components() {
   while [[ "$cm_app" == */ ]]; do cm_app=${cm_app%/}; done
   cm_app=${cm_app##*/}
   cm_app=${cm_app%-nosteam}
-  if [[ "$cm_app" =~ ^(-?)([0-9]+)$ ]]; then
+  if [[ "${DD_REAL_APP_ID:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$DD_REAL_APP_ID > 0 )); then
+    cm_app=$((10#$DD_REAL_APP_ID))
+  elif [[ "$cm_app" == shared-* ]]; then
+    cm_app=""
+    if [[ "${SteamAppId:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$SteamAppId > 0 && 10#$SteamAppId <= 4294967295 )); then
+      cm_app=$((10#$SteamAppId))
+    elif [[ "${STEAM_COMPAT_APP_ID:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$STEAM_COMPAT_APP_ID > 0 && 10#$STEAM_COMPAT_APP_ID <= 4294967295 )); then
+      cm_app=$((10#$STEAM_COMPAT_APP_ID))
+    fi
+  elif [[ "$cm_app" =~ ^(-?)([0-9]+)$ ]]; then
     cm_sign=${BASH_REMATCH[1]}
     cm_digits=${BASH_REMATCH[2]}
     while [[ ${#cm_digits} -gt 1 && "$cm_digits" == 0* ]]; do cm_digits=${cm_digits#0}; done
@@ -237,6 +246,108 @@ dd_components() {
     echo "droiddeck-proton: components: re-applied $cm_fixed of $cm_checked file(s) in $cm_tool before this launch" >&2
     printf '%s\\t%s\\t%s\\n' "$(date +%s)" "$cm_tool" "$cm_fixed" >> "$cm_dir/reapplied.log"
   fi
+}
+"""
+
+DD_SHARED_PREFIX_SETUP = """
+dd_shared_prefix() {
+  local base=${1:-} data appid tool shared
+  [ "${verb:-}" = waitforexitandrun ] || return 0
+  while [[ "$base" == */ ]]; do base=${base%/}; done
+  data=${STEAM_COMPAT_DATA_PATH:-}
+  while [[ "$data" == */ ]]; do data=${data%/}; done
+  case "$data" in
+    */compatdata/[0-9]*) ;;
+    *) return 0 ;;
+  esac
+  appid=${data##*/}
+  [[ "$appid" =~ ^[0-9]{1,10}$ ]] || return 0
+  [ "$appid" != "0" ] || return 0
+  tool=${base##*/}
+  shared=$(DD_SP_APPID="$appid" DD_SP_DATA="$data" DD_SP_TOOL="$tool" python3 - <<'PY' || true
+import json, os, re, shutil, sys
+appid = os.environ.get("DD_SP_APPID", "")
+data = os.environ.get("DD_SP_DATA", "")
+tool = os.environ.get("DD_SP_TOOL", "")
+if not appid.isdigit() or int(appid) <= 0:
+    sys.exit(0)
+enabled = True
+flag = os.environ.get("DROIDDECK_SHARED_PREFIX")
+if flag == "0":
+    enabled = False
+elif flag == "1":
+    enabled = True
+else:
+    try:
+        with open(os.path.join(os.path.expanduser("~"), ".config", "droiddeck", "game-environment.json"), encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError, AttributeError):
+        config = None
+    if isinstance(config, dict):
+        value = None
+        games = config.get("games")
+        if isinstance(games, dict):
+            entry = games.get(appid)
+            if isinstance(entry, dict):
+                value = entry.get("DROIDDECK_SHARED_PREFIX")
+        if value is None:
+            shared_cfg = config.get("shared")
+            if isinstance(shared_cfg, dict):
+                value = shared_cfg.get("DROIDDECK_SHARED_PREFIX")
+        if value is not None:
+            enabled = False if value is False or str(value).strip() == "0" else True
+if not enabled:
+    sys.exit(0)
+clean = re.sub("[^A-Za-z0-9._-]+", "_", tool).strip("_")
+slug = "shared-" + clean if clean else "shared-default"
+shared = os.path.join(os.path.dirname(data), slug)
+if os.path.abspath(shared) == os.path.abspath(data):
+    sys.exit(0)
+try:
+    os.makedirs(shared, exist_ok=True)
+    with open(os.path.join(shared, ".dd-shared-prefix"), "w", encoding="utf-8") as f:
+        json.dump({"tool": tool}, f)
+except OSError:
+    sys.exit(0)
+marker = os.path.join(shared, ".dd-migrated-" + appid)
+old_pfx = os.path.join(data, "pfx")
+if not os.path.exists(marker) and os.path.isdir(old_pfx):
+    user_root = os.path.join("drive_c", "users", "steamuser")
+    for subdir in ("Documents", "Saved Games", "AppData/Local", "AppData/LocalLow", "AppData/Roaming"):
+        source_root = os.path.join(old_pfx, user_root, subdir)
+        if not os.path.isdir(source_root) or os.path.islink(source_root):
+            continue
+        destination_root = os.path.join(shared, "pfx", user_root, subdir)
+        for dirpath, dirnames, filenames in os.walk(source_root, onerror=lambda error: None):
+            dirnames[:] = [name for name in dirnames if name != "GSE Saves" and not os.path.islink(os.path.join(dirpath, name))]
+            relative = os.path.relpath(dirpath, source_root)
+            destination_dir = destination_root if relative == "." else os.path.join(destination_root, relative)
+            try:
+                os.makedirs(destination_dir, exist_ok=True)
+            except OSError:
+                continue
+            for name in filenames:
+                source = os.path.join(dirpath, name)
+                destination = os.path.join(destination_dir, name)
+                try:
+                    if os.path.islink(source) or os.path.islink(destination):
+                        continue
+                    if os.path.exists(destination) and os.stat(source).st_mtime <= os.stat(destination).st_mtime:
+                        continue
+                    shutil.copy2(source, destination)
+                except OSError:
+                    continue
+    try:
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write(appid)
+    except OSError:
+        pass
+print(shared)
+PY
+)
+  [ -n "$shared" ] || return 0
+  export DD_REAL_APP_ID="$appid"
+  export STEAM_COMPAT_DATA_PATH="$shared"
 }
 """
 
@@ -531,6 +642,7 @@ for name in %s; do
 done
 if [ -n "$depot" ]; then
   dd_anticheat "$@"
+  dd_shared_prefix "$depot"
   dd_components "$depot"
   dd_directaudio "$depot" "$@"
   dd_game_cpus
@@ -551,7 +663,7 @@ LAUNCHER_TEMPLATE = LAUNCHER_SH
 def launcher_sh(sources=SOURCES):
     return (LAUNCHER_TEMPLATE % " ".join('"%s"' % n for n in sources)).replace(
         "verb=$1; shift", "verb=$1; shift\n" + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP + DD_IDTECH3_SETUP
-        + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP + DD_ANTICHEAT_SETUP, 1)
+        + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_SHARED_PREFIX_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP + DD_ANTICHEAT_SETUP, 1)
 
 
 LAUNCHER_SH = launcher_sh()
@@ -591,6 +703,7 @@ if dd_x86_64_proton "$here"; then
   exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
 fi
 DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"
+dd_shared_prefix "$here"
 dd_components "$here"
 dd_directaudio "$here" "$@"
 dd_game_cpus
@@ -608,7 +721,7 @@ def extra_wrapper_sh(entry_point):
     return (EXTRA_WRAPPER_SH % (entry_point, entry_point)).replace(
         'here=$(dirname "$0")',
         'here=$(dirname "$0")\n' + DD_ANTICHEAT_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
-        + DD_IDTECH3_SETUP + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP, 1)
+        + DD_IDTECH3_SETUP + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_SHARED_PREFIX_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP, 1)
 
 
 EXTRA_COMPAT_TOOL_VDF = """"compatibilitytools"

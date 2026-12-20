@@ -173,4 +173,19 @@ class GameEnvironmentTest {
         assertEquals(mapOf("FEX_TSOENABLED" to "1"), inherited.games["42"])
         assertTrue(GameEnvironment.withGameSync(GameEnvironment.Config(), "42", null).games.isEmpty())
     }
+
+    @Test fun sharedPrefixDefaultsOnAndCanBeDisabledPerGame() {
+        assertTrue(GameEnvironment.gameSharedPrefix(GameEnvironment.Config(), "42"))
+        val off = GameEnvironment.withGameSharedPrefix(GameEnvironment.Config(), "42", false)
+        assertEquals("0", off.games["42"]!![GameEnvironment.SHARED_PREFIX])
+        assertFalse(GameEnvironment.gameSharedPrefix(off, "42"))
+        assertTrue(GameEnvironment.gameSharedPrefix(off, "43"))
+        val on = GameEnvironment.withGameSharedPrefix(off, "42", true)
+        assertTrue(GameEnvironment.gameSharedPrefix(on, "42"))
+        assertNull(on.games["42"]!![GameEnvironment.SHARED_PREFIX])
+        val sharedOff = GameEnvironment.Config(shared = mapOf(GameEnvironment.SHARED_PREFIX to "0"))
+        val forcedOn = GameEnvironment.withGameSharedPrefix(sharedOff, "42", true)
+        assertEquals("1", forcedOn.games["42"]!![GameEnvironment.SHARED_PREFIX])
+        assertTrue(GameEnvironment.gameSharedPrefix(forcedOn, "42"))
+    }
 }

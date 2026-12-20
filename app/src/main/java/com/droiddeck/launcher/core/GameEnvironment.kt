@@ -53,6 +53,23 @@ object GameEnvironment {
         return withScopeValue(config, scope, NO_STEAM, if (on) "1" else "0")
     }
 
+    const val SHARED_PREFIX = "DROIDDECK_SHARED_PREFIX"
+
+    fun gameSharedPrefix(config: Config, scope: String): Boolean {
+        if (scope.isEmpty()) return config.shared[SHARED_PREFIX] != "0"
+        val value = config.games[scope]?.get(SHARED_PREFIX) ?: config.shared[SHARED_PREFIX]
+        return value != "0"
+    }
+
+    fun withGameSharedPrefix(config: Config, scope: String, enabled: Boolean): Config {
+        require(scope.isNotEmpty() && validScope(scope))
+        return when {
+            !enabled -> withScopeValue(config, scope, SHARED_PREFIX, "0")
+            config.shared[SHARED_PREFIX] == "0" -> withScopeValue(config, scope, SHARED_PREFIX, "1")
+            else -> withScopeValue(config, scope, SHARED_PREFIX, null)
+        }
+    }
+
     const val GAME_LANGUAGE = "DROIDDECK_GAME_LANGUAGE"
 
     val steamLanguages: Set<String> = setOf(

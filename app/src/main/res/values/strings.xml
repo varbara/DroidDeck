@@ -572,6 +572,8 @@
     <string name="game_no_steam_title">Start without Steam</string>
     <string name="game_no_steam_detail">Opens it in Proton/FEX without the Steam client; Steam features are off.</string>
     <string name="game_no_steam_on">On</string>
+    <string name="game_shared_prefix_title">Shared prefix</string>
+    <string name="game_shared_prefix_summary">Share one Windows prefix per Proton version to save storage. Turn off if this game needs its own isolated prefix.</string>
     <string name="game_steam_with">Starts with Steam</string>
     <string name="game_steam_without">Starts without Steam</string>
     <string name="game_res_title">Game resolution</string>
