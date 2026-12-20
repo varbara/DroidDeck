@@ -30,6 +30,20 @@ class FrameGenTest {
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90), FrameGen.mode(context))
     }
 
+    @Test fun customAdaptiveTargetIsKeptPerGameAndClamped() {
+        FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 72))
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 72), FrameGen.mode(context))
+
+        FrameGen.setForGame(context, "12345", FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 50))
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 50), FrameGen.mode(context, "12345"))
+
+        val prefs = context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE)
+        prefs.edit().putInt("target", 500).commit()
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = FrameGen.ADAPTIVE_TARGET_MAX), FrameGen.mode(context))
+        prefs.edit().putInt("target", 5).commit()
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = FrameGen.ADAPTIVE_TARGET_MIN), FrameGen.mode(context))
+    }
+
     @Test fun zeroFgModeRoundTrips() {
         FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3))
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3), FrameGen.mode(context))

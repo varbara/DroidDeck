@@ -18,7 +18,15 @@ object FrameGen {
     private const val FLOW_SCALE_LSFG = 0.80f
     private const val FLOW_SCALE_ZEROFG = 1.0f
 
-    val ADAPTIVE_TARGETS = listOf(120, 90, 60, 45)
+    const val ADAPTIVE_TARGET_MIN = 20
+    const val ADAPTIVE_TARGET_MAX = 240
+    const val ADAPTIVE_TARGET_DEFAULT = 45
+    val ADAPTIVE_TARGETS = listOf(120, 90, 60)
+    val ADAPTIVE_QUICK_TARGETS = listOf(40, 45, 50, 55, 72)
+
+    fun clampAdaptiveTarget(target: Int): Int = target.coerceIn(ADAPTIVE_TARGET_MIN, ADAPTIVE_TARGET_MAX)
+
+    fun isAdaptiveTarget(target: Int): Boolean = target in ADAPTIVE_TARGET_MIN..ADAPTIVE_TARGET_MAX
 
     private const val PREFS = "frame_gen"
 
@@ -42,7 +50,7 @@ object FrameGen {
             .let { if (it == LEGACY_ENGINE_WINFG) ENGINE_DDFG else it ?: ENGINE_OFF }
         val target = prefs.getInt(gamePrefix + "target", 0)
         val npu = prefs.getBoolean(gamePrefix + "npu", false)
-        if (engine == ENGINE_LSFG && target in ADAPTIVE_TARGETS) return Mode(engine, target = target, npu = npu)
+        if (engine == ENGINE_LSFG && target > 0) return Mode(engine, target = clampAdaptiveTarget(target), npu = npu)
         return Mode(engine, prefs.getInt(gamePrefix + "multiplier", 2).coerceIn(2, 4), npu = npu)
     }
 

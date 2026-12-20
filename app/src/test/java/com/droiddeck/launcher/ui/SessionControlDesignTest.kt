@@ -164,7 +164,7 @@ class SessionControlDesignTest {
         compose.onNodeWithText("ZeroPacer", substring = true).assertDoesNotExist()
 
         compose.onNodeWithTag("framegen-adaptive").performClick()
-        compose.runOnIdle { assertTrue(mode.value.target in FrameGen.ADAPTIVE_TARGETS) }
+        compose.runOnIdle { assertTrue(FrameGen.isAdaptiveTarget(mode.value.target)) }
         compose.onNodeWithText("3×").assertDoesNotExist()
         compose.onNodeWithTag("framegen-target:90").performClick()
         compose.runOnIdle { assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90), mode.value) }
@@ -193,6 +193,21 @@ class SessionControlDesignTest {
     }
 
     @Test
+    fun customAdaptiveTargetCanBeChosenAndShownOnTheButton() {
+        val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 45))
+        compose.setContent {
+            DroidDeckTheme {
+                FrameGenMenu(mode.value, Lossless.State(owned = true, ready = true), { mode.value = it }, sessionHost = rememberMenuHost())
+            }
+        }
+        compose.onNodeWithTag("framegen-target-custom").assertTextEquals("Custom 45 FPS").performClick()
+        compose.onNodeWithTag("framegen-custom-chip:72").performClick()
+        compose.onNodeWithText("Use").performClick()
+        compose.runOnIdle { assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 72), mode.value) }
+        compose.onNodeWithTag("framegen-target-custom").assertTextEquals("Custom 72 FPS")
+    }
+
+    @Test
     fun adaptiveTargetsStayInsideANarrowMenuWithLargeText() {
         compose.setContent {
             val density = LocalDensity.current
@@ -208,7 +223,7 @@ class SessionControlDesignTest {
             }
         }
         val menu = compose.onNodeWithTag("narrow-menu").fetchSemanticsNode().boundsInRoot
-        for (tag in listOf("setting-frame-generation-engine", "framegen-adaptive", "framegen-target:45", "framegen-target:60", "framegen-target:90", "framegen-target:120")) {
+        for (tag in listOf("setting-frame-generation-engine", "framegen-adaptive", "framegen-target:60", "framegen-target:90", "framegen-target:120", "framegen-target-custom")) {
             val bounds = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("$tag at $bounds leaves the menu $menu", bounds.left >= menu.left && bounds.right <= menu.right + 0.5f)
         }

@@ -83,6 +83,13 @@
     <string name="frame_gen_lsfg">LSFG %1$d×</string>
     <string name="frame_gen_lsfg_adaptive">LSFG Adaptive %1$d</string>
     <string name="frame_gen_adaptive">Adaptive</string>
+    <string name="frame_gen_adaptive_custom">Custom…</string>
+    <string name="frame_gen_adaptive_custom_value">Custom %1$d FPS</string>
+    <string name="frame_gen_adaptive_custom_title">LSFG Adaptive target FPS</string>
+    <string name="frame_gen_adaptive_custom_hint">Choose a target from %1$d to %2$d FPS.</string>
+    <string name="frame_gen_adaptive_custom_error">Enter a number from %1$d to %2$d FPS.</string>
+    <string name="frame_gen_adaptive_target">Target FPS</string>
+    <string name="frame_gen_adaptive_fps">%1$d FPS</string>
     <string name="lsfg_needs_steam">Needs Lossless Scaling on Steam</string>
     <string name="lsfg_problem_failed">LSFG could not prepare its shaders from Lossless.dll</string>
     <string name="lsfg_npu_title">Use the NPU</string>

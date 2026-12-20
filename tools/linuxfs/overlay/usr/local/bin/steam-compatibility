@@ -152,6 +152,7 @@ dd_components() {
   cm_app=${STEAM_COMPAT_DATA_PATH}
   while [[ "$cm_app" == */ ]]; do cm_app=${cm_app%/}; done
   cm_app=${cm_app##*/}
+  cm_app=${cm_app%-nosteam}
   if [[ "$cm_app" =~ ^(-?)([0-9]+)$ ]]; then
     cm_sign=${BASH_REMATCH[1]}
     cm_digits=${BASH_REMATCH[2]}

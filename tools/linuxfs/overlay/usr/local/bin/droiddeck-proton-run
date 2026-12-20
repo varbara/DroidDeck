@@ -1175,7 +1175,7 @@ def main(argv):
     apply_speedhack(program, env)
     loader_exe = prepare_cold_client(target, program, args, env, root, extra_scopes)
     if loader_exe:
-        os.execve(entry, [entry, verb] + arguments(loader_exe, [], desktop, target.compatdata), env)
+        os.execve(entry, [entry, verb] + arguments(loader_exe, [], desktop, env.get("STEAM_COMPAT_DATA_PATH", target.compatdata)), env)
     os.execve(entry, [entry, verb] + arguments(program, args, desktop, target.compatdata), env)
 
 

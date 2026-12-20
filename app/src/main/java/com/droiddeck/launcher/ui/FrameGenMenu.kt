@@ -13,11 +13,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +49,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
@@ -76,6 +84,7 @@ internal fun FrameGenMenu(
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
+    var editingCustomTarget by remember { mutableStateOf(false) }
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
@@ -106,6 +115,23 @@ internal fun FrameGenMenu(
                     ),
                 ) { Text(FrameGen.label(context, option)) }
             }
+            val customActive = mode.engine == FrameGen.ENGINE_LSFG && mode.target > 0 && mode.target !in FrameGen.ADAPTIVE_TARGETS
+            val customEnabled = lossless.ready || customActive
+            val openCustom = { editingCustomTarget = true }
+            OutlinedButton(
+                onClick = openCustom,
+                enabled = customEnabled,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                    .controllerConfirm(enabled = customEnabled, onClick = openCustom),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (customActive) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                    contentColor = if (customActive) colors.primary else colors.onSurface,
+                ),
+            ) {
+                Text(if (customActive) stringResource(R.string.frame_gen_adaptive_custom_value, mode.target)
+                else stringResource(R.string.frame_gen_adaptive_custom))
+            }
             if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
                 Text(
@@ -127,6 +153,13 @@ internal fun FrameGenMenu(
                 }
             }
         }
+        if (editingCustomTarget) AdaptiveTargetDialog(
+            mode.target.takeIf { it > 0 } ?: FrameGen.ADAPTIVE_TARGET_DEFAULT,
+            onDismiss = { editingCustomTarget = false },
+        ) { target ->
+            editingCustomTarget = false
+            onPick(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = target))
+        }
         return
     }
 
@@ -136,7 +169,7 @@ internal fun FrameGenMenu(
                 sessionHost, mode, listOf(FrameGen.ENGINE_OFF to offLabel) + engines,
                 lossless.ready, need, focusModifier, sessionEngineAnchor, onPick,
             ) {
-                if (selectedEngine == FrameGen.ENGINE_LSFG) AdaptiveControls(mode, lossless.ready, onPick)
+                if (selectedEngine == FrameGen.ENGINE_LSFG) AdaptiveControls(mode, lossless.ready, onPick) { editingCustomTarget = true }
             }
         } else {
             OutlinedButton(
@@ -198,7 +231,7 @@ internal fun FrameGenMenu(
             }
             if (selectedEngine == FrameGen.ENGINE_LSFG) {
                 AdaptiveFlow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    AdaptiveControls(mode, lossless.ready, onPick)
+                    AdaptiveControls(mode, lossless.ready, onPick) { editingCustomTarget = true }
                 }
             }
         }
@@ -296,6 +329,13 @@ internal fun FrameGenMenu(
                 else stringResource(R.string.comp_game_use_general) + if (hasGameOverride) "" else " ✓")
             }
         }
+    }
+    if (editingCustomTarget) AdaptiveTargetDialog(
+        mode.target.takeIf { it > 0 } ?: FrameGen.ADAPTIVE_TARGET_DEFAULT,
+        onDismiss = { editingCustomTarget = false },
+    ) { target ->
+        editingCustomTarget = false
+        onPick(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = target))
     }
 }
 
@@ -424,7 +464,12 @@ private fun AdaptiveFlow(modifier: Modifier, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun AdaptiveControls(mode: FrameGen.Mode, losslessReady: Boolean, onPick: (FrameGen.Mode) -> Unit) {
+private fun AdaptiveControls(
+    mode: FrameGen.Mode,
+    losslessReady: Boolean,
+    onPick: (FrameGen.Mode) -> Unit,
+    onEditCustom: () -> Unit,
+) {
     val label = stringResource(R.string.frame_gen_adaptive)
     val on = mode.target > 0
     val panelHz = LocalView.current.display?.mode?.refreshRate ?: 60f
@@ -441,16 +486,82 @@ private fun AdaptiveControls(mode: FrameGen.Mode, losslessReady: Boolean, onPick
     if (on) {
         val segment = maxOf(48.dp, (16f + 26f * LocalDensity.current.fontScale).dp)
         val targets = FrameGen.ADAPTIVE_TARGETS.sorted()
+        val customActive = mode.target > 0 && mode.target !in FrameGen.ADAPTIVE_TARGETS
         SegmentedTabs(
-            targets.map { it to it.toString() }, mode.target,
+            targets.map { it to it.toString() }, mode.target.takeIf { it in targets },
             modifier = Modifier.width(segment * targets.size + 8.dp).testTag("framegen-adaptive-targets"),
             tabModifier = { Modifier.testTag("framegen-target:$it") },
             enabled = losslessReady,
         ) { target -> if (target != mode.target) onPick(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = target)) }
+        OutlinedButton(
+            onClick = onEditCustom,
+            enabled = losslessReady,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("framegen-target-custom")
+                .controllerConfirm(enabled = losslessReady, onClick = onEditCustom),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (customActive) colors.primary.copy(alpha = 0.16f) else colors.surface,
+                contentColor = if (customActive) colors.primary else colors.onSurface,
+            ),
+        ) {
+            Text(if (customActive) stringResource(R.string.frame_gen_adaptive_custom_value, mode.target)
+            else stringResource(R.string.frame_gen_adaptive_custom))
+        }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdaptiveTargetDialog(initial: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+    var text by remember { mutableStateOf(FrameGen.clampAdaptiveTarget(initial).toString()) }
+    val parsed = text.toIntOrNull()?.takeIf { FrameGen.isAdaptiveTarget(it) }
+    GlideAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.frame_gen_adaptive_custom_title)) },
+        text = {
+            Column {
+                Text(
+                    stringResource(R.string.frame_gen_adaptive_custom_hint, FrameGen.ADAPTIVE_TARGET_MIN, FrameGen.ADAPTIVE_TARGET_MAX),
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.filter(Char::isDigit).take(3) },
+                    label = { Text(stringResource(R.string.frame_gen_adaptive_target)) },
+                    singleLine = true,
+                    isError = text.isNotEmpty() && parsed == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { parsed?.let(onSave) }),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("framegen-custom-input").focusGlide(),
+                )
+                if (text.isNotEmpty() && parsed == null) {
+                    Text(
+                        stringResource(R.string.frame_gen_adaptive_custom_error, FrameGen.ADAPTIVE_TARGET_MIN, FrameGen.ADAPTIVE_TARGET_MAX),
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 10.dp),
+                ) {
+                    for (fps in FrameGen.ADAPTIVE_QUICK_TARGETS) {
+                        AssistChip(
+                            onClick = { text = fps.toString() },
+                            label = { Text(stringResource(R.string.frame_gen_adaptive_fps, fps), fontSize = 12.sp) },
+                            modifier = Modifier.testTag("framegen-custom-chip:$fps").focusGlide(),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = parsed != null, onClick = { parsed?.let(onSave) }, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_use)) } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_cancel)) } },
+    )
 }
 
 internal fun adaptiveTarget(refreshHz: Float): Int {
     val targets = FrameGen.ADAPTIVE_TARGETS.sortedDescending()
-    return targets.firstOrNull { it <= refreshHz + 0.5f } ?: targets.last()
+    return targets.firstOrNull { it <= refreshHz + 0.5f } ?: FrameGen.ADAPTIVE_TARGET_DEFAULT
 }
