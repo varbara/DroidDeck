@@ -18,7 +18,7 @@ object FrameGen {
     private const val FLOW_SCALE_LSFG = 0.80f
     private const val FLOW_SCALE_ZEROFG = 1.0f
 
-    val ADAPTIVE_TARGETS = listOf(120, 90, 60)
+    val ADAPTIVE_TARGETS = listOf(120, 90, 60, 45)
 
     private const val PREFS = "frame_gen"
 

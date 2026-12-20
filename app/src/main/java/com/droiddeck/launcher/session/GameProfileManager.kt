@@ -25,6 +25,7 @@ object GameProfileManager {
         clear("Windows components") { WinComponents.setPicks(context, scope, emptyList()) }
         clear("bottom screen") { SessionPrefs.clearGameBottomScreen(context, scope) }
         clear("controls") {
+            SessionPrefs.clearGameControls(context, scope)
             val keys = listOf(scope, "game:$scope")
             if (InputLibraries.read(context).games.keys.any { it in keys }) {
                 InputLibraries.update(context) { library ->

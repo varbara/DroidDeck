@@ -1555,7 +1555,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val inputChanged = {
                     controllerSettings = ControllerPrefs.read(this@SessionActivity)
                     applyOnScreenOpacity()
-                    oscMode = SessionPrefs.oscMode(this@SessionActivity, SessionState.mode == SessionService.MODE_STEAM)
+                    oscMode = SessionPrefs.oscMode(this@SessionActivity, SessionState.mode == SessionService.MODE_STEAM, inputGameKey())
                     padBridge?.setStickDeadZone(stickDeadZone())
                     joyConVr?.refresh()
                     onScreenControls?.reload()
@@ -1952,7 +1952,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!on && directTouchCursorHidden()) cursorVisible = false
     }
     private val menuOnOsc: (String) -> Unit = { v ->
-        SessionPrefs.setOscMode(this@SessionActivity, v)
+        val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
+        if (game != null) SessionPrefs.setGameOscMode(this@SessionActivity, game, v)
+        else SessionPrefs.setOscMode(this@SessionActivity, v)
         readPrefs()
         updateOnScreenControls()
         if (v == SessionPrefs.OSC_STEAM_TOUCH && com.droiddeck.launcher.input.SteamTouchDevice.current == null)
@@ -2152,7 +2154,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onOsc = menuOnOsc,
             onSuspendPolicy = menuOnSuspendPolicy,
             onSteamDownloadsInBackground = menuOnSteamDownloadsInBackground,
-            onTouch = { v -> SessionPrefs.setTouchMode(this@SessionActivity, v); readPrefs() },
+            onTouch = { v ->
+                val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
+                if (game != null) SessionPrefs.setGameTouchMode(this@SessionActivity, game, v)
+                else SessionPrefs.setTouchMode(this@SessionActivity, v)
+                readPrefs()
+            },
             onInputSettings = { leaveImmersiveForDialog(); releasePads(); drawerOpen = false; inputEditor = null; inputSettingsOpen = true },
             onInputSelection = { releasePads(); refreshInputProfile() },
             inputGame = inputGameKey()?.let { it to inputGameName() },
@@ -3146,7 +3153,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         textureAnisotropy = SessionPrefs.textureAnisotropy(this)
         textureLodBias = SessionPrefs.textureLodBias(this)
-        val nextTouchMode = SessionPrefs.touchMode(this)
+        val nextTouchMode = SessionPrefs.touchMode(this, inputGameKey())
         if (touchMode != nextTouchMode) {
             cancelPen()
             if (::touchpad.isInitialized) touchpad.cancel()
@@ -3175,7 +3182,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         fexPreset = SessionPrefs.fexPreset(this)
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
-        oscMode = SessionPrefs.oscMode(this, SessionState.mode == SessionService.MODE_STEAM)
+        oscMode = SessionPrefs.oscMode(this, SessionState.mode == SessionService.MODE_STEAM, inputGameKey())
         oscRearButtons = SessionPrefs.oscRearButtons(this)
         oscTrackpads = SessionPrefs.oscTrackpads(this)
         backHold = SessionPrefs.backHold(this)
@@ -5589,6 +5596,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onScreenControls?.updateLayout(primaryInputLayout)
         bottomInputControls?.updateLayout(primaryInputLayout)
         unfoldedPanel?.updateLayout(primaryInputLayout)
+        touchMode = SessionPrefs.touchMode(this, game)
+        oscMode = SessionPrefs.oscMode(this, SessionState.mode == SessionService.MODE_STEAM, game)
+        routedTouchMode = effectiveTouchMode()
         if (unfoldedPanel != null) applyUnfoldedControls()
         showUnfoldedDeckPanel()
         updateOnScreenPad()
@@ -5902,10 +5912,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun effectiveTouchMode(): String {
         val options = steamTouchOptions
-        if (options == null || steamTouchControls?.visibility != View.VISIBLE) return SessionPrefs.touchMode(this)
+        val gameTouch = SessionPrefs.touchMode(this, inputGameKey())
+        if (options == null || steamTouchControls?.visibility != View.VISIBLE) return gameTouch
         return when {
             options.inputMode == com.droiddeck.launcher.input.SteamTouchConfig.INPUT_CONTROLLER -> SessionPrefs.TOUCH_OFF
-            SessionPrefs.touchMode(this) == SessionPrefs.TOUCH_GESTURES -> SessionPrefs.TOUCH_GESTURES
+            gameTouch == SessionPrefs.TOUCH_GESTURES -> SessionPrefs.TOUCH_GESTURES
             options.mouseMode == com.droiddeck.launcher.input.SteamTouchConfig.MOUSE_RELATIVE -> SessionPrefs.TOUCH_PAD
             else -> SessionPrefs.TOUCH_DIRECT
         }
@@ -6596,7 +6607,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val forced = File(Environment.getExternalStorageDirectory(), "Download/droiddeck-osc")
             .takeIf { it.isFile }
             ?.let { FileUtils.readString(it)?.trim()?.lowercase() }
-            ?: SessionPrefs.oscMode(this, SessionState.mode == SessionService.MODE_STEAM)
+            ?: SessionPrefs.oscMode(this, SessionState.mode == SessionService.MODE_STEAM, inputGameKey())
         unfoldedColumn?.let { column ->
             val shown = if (inputSettingsOpen) View.INVISIBLE else View.VISIBLE
             if (column.visibility != shown) { unfoldedPanel?.releaseAll(); unfoldedDeckSurface?.releaseInputs(); column.visibility = shown }

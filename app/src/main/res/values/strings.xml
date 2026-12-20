@@ -5083,4 +5083,10 @@
     <string name="game_speed_hotkey_custom_title">Custom VK hotkey (e.g. VK_F8 or VK_CONTROL,VK_SHIFT)</string>
     <string name="game_speed_hotkey_tilde">Tilde (~)</string>
     <string name="game_speed_hotkey_ctrl_shift">Ctrl+Shift</string>
+    <string name="game_controls_follow_global">Follow global</string>
+    <string name="game_controls_osc_title">On-screen controls</string>
+    <string name="game_controls_touch_title">Touchscreen mode</string>
+    <string name="game_controls_profile_title">Input profile</string>
+    <string name="game_controls_global_editor">Button mapping &amp; layouts…</string>
+    <string name="game_controls_reset">Reset game controls</string>
 </resources>
