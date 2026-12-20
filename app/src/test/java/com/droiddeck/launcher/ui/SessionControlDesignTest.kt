@@ -228,7 +228,7 @@ class SessionControlDesignTest {
             }
         }
         val menu = compose.onNodeWithTag("narrow-menu").fetchSemanticsNode().boundsInRoot
-        for (tag in listOf("setting-frame-generation-engine", "framegen-adaptive", "framegen-target:60", "framegen-target:90", "framegen-target:120")) {
+        for (tag in listOf("setting-frame-generation-engine", "framegen-adaptive", "framegen-target:45", "framegen-target:60", "framegen-target:90", "framegen-target:120")) {
             val bounds = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("$tag at $bounds leaves the menu $menu", bounds.left >= menu.left && bounds.right <= menu.right + 0.5f)
         }
@@ -240,7 +240,8 @@ class SessionControlDesignTest {
         assertEquals(120, adaptiveTarget(120f))
         assertEquals(90, adaptiveTarget(90f))
         assertEquals(60, adaptiveTarget(59.94f))
-        assertEquals(60, adaptiveTarget(48f))
+        assertEquals(45, adaptiveTarget(48f))
+        assertEquals(45, adaptiveTarget(30f))
     }
 
     @Test

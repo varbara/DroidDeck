@@ -840,10 +840,28 @@ object SessionPrefs {
     const val TOUCH_GESTURES = "gestures"
     const val TOUCH_OFF = "off"
 
+    private fun gameScopeKey(game: String?): String? =
+        game?.trim()?.removePrefix("game:")?.takeIf { it.isNotEmpty() }
+
     fun touchMode(context: Context): String = prefs(context).getString("touch", TOUCH_AUTO) ?: TOUCH_AUTO
+
+    fun gameTouchMode(context: Context, game: String?): String? {
+        val key = gameScopeKey(game) ?: return null
+        return prefs(context).getString("touch.app.$key", null)
+            ?.takeIf { it in setOf(TOUCH_AUTO, TOUCH_PAD, TOUCH_DIRECT, TOUCH_GESTURES, TOUCH_OFF) }
+    }
+
+    fun touchMode(context: Context, game: String?): String = gameTouchMode(context, game) ?: touchMode(context)
 
     fun setTouchMode(context: Context, mode: String) {
         prefs(context).edit().putString("touch", mode).apply()
+    }
+
+    fun setGameTouchMode(context: Context, game: String?, mode: String?) {
+        val key = gameScopeKey(game) ?: return
+        prefs(context).edit().apply {
+            if (mode == null) remove("touch.app.$key") else putString("touch.app.$key", mode)
+        }.apply()
     }
 
     const val PEN_MOUSE = "mouse"
@@ -891,8 +909,31 @@ object SessionPrefs {
         return if (!steamSession && saved == OSC_STEAM_QAM) OSC_AUTO else saved
     }
 
+    fun gameOscMode(context: Context, game: String?, steamSession: Boolean = true): String? {
+        val key = gameScopeKey(game) ?: return null
+        val saved = prefs(context).getString("osc.app.$key", null)
+            ?.takeIf { it in setOf(OSC_AUTO, OSC_ALWAYS, OSC_STEAM_QAM, OSC_NEVER, OSC_STEAM_TOUCH) }
+            ?: return null
+        return if (!steamSession && saved == OSC_STEAM_QAM) OSC_AUTO else saved
+    }
+
+    fun oscMode(context: Context, steamSession: Boolean = true, game: String?): String =
+        gameOscMode(context, game, steamSession) ?: oscMode(context, steamSession)
+
     fun setOscMode(context: Context, mode: String) {
         prefs(context).edit().putString("osc", mode).apply()
+    }
+
+    fun setGameOscMode(context: Context, game: String?, mode: String?) {
+        val key = gameScopeKey(game) ?: return
+        prefs(context).edit().apply {
+            if (mode == null) remove("osc.app.$key") else putString("osc.app.$key", mode)
+        }.apply()
+    }
+
+    fun clearGameControls(context: Context, game: String?) {
+        val key = gameScopeKey(game) ?: return
+        prefs(context).edit().remove("touch.app.$key").remove("osc.app.$key").apply()
     }
 
 

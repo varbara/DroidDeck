@@ -48,9 +48,11 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.VideogameAsset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -961,6 +963,15 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     var gameUpscalerOverride by remember(frameGenProfileKey) {
         mutableStateOf(frameGenProfileKey?.let { SessionPrefs.hasGameUpscalerOverride(context, it) } ?: false)
     }
+    var gameOscOverride by remember(frameGenProfileKey) {
+        mutableStateOf(frameGenProfileKey?.let { SessionPrefs.gameOscMode(context, it, game?.source == com.droiddeck.launcher.frontend.Library.SOURCE_STEAM) })
+    }
+    var gameTouchOverride by remember(frameGenProfileKey) {
+        mutableStateOf(frameGenProfileKey?.let { SessionPrefs.gameTouchMode(context, it) })
+    }
+    var inputLibrary by remember(frameGenProfileKey) {
+        mutableStateOf(com.droiddeck.launcher.input.InputLibraries.read(context))
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, frameGenProfileKey) {
         val observer = LifecycleEventObserver { _, event ->
@@ -968,6 +979,9 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                 frameGenProfileKey?.let { key ->
                     gameUpscaler = SessionPrefs.screenEffectsUpscaler(context, "game:$key")
                     gameUpscalerOverride = SessionPrefs.hasGameUpscalerOverride(context, key)
+                    gameOscOverride = SessionPrefs.gameOscMode(context, key, game?.source == com.droiddeck.launcher.frontend.Library.SOURCE_STEAM)
+                    gameTouchOverride = SessionPrefs.gameTouchMode(context, key)
+                    inputLibrary = com.droiddeck.launcher.input.InputLibraries.read(context)
                 }
             }
         }
@@ -1071,7 +1085,37 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                 }
             }
         }
-        if (controller != null) add { m -> SettingCard(stringResource(R.string.setup_card_controls), stringResource(R.string.setup_card_controls_hint), "card:controls", m, controller.onMapping) }
+        if (controller != null) {
+            if (frameGenProfileKey != null && game != null) add { m ->
+                val oscSummary = when (gameOscOverride) {
+                    null -> null
+                    SessionPrefs.OSC_NEVER -> stringResource(R.string.widgets_off)
+                    SessionPrefs.OSC_STEAM_TOUCH -> stringResource(R.string.osc_steam_touch)
+                    SessionPrefs.OSC_ALWAYS -> stringResource(R.string.common_always)
+                    else -> stringResource(R.string.common_auto)
+                }
+                val touchSummary = when (gameTouchOverride) {
+                    null -> null
+                    SessionPrefs.TOUCH_OFF -> stringResource(R.string.widgets_off)
+                    SessionPrefs.TOUCH_PAD -> stringResource(R.string.mode_touch_touchpad)
+                    SessionPrefs.TOUCH_DIRECT -> stringResource(R.string.mode_touch_direct)
+                    SessionPrefs.TOUCH_GESTURES -> stringResource(R.string.mode_touch_gestures)
+                    else -> stringResource(R.string.common_auto)
+                }
+                val gameInputProfile = inputLibrary.games[frameGenProfileKey]?.profile
+                    ?: inputLibrary.games["game:$frameGenProfileKey"]?.profile
+                val profileSummary = gameInputProfile?.let { id ->
+                    inputLibrary.profiles.firstOrNull { it.id == id }?.let { profileLabel(context, it) }
+                }
+                val detail = listOfNotNull(oscSummary, touchSummary, profileSummary).joinToString(" · ")
+                    .ifEmpty { stringResource(R.string.setup_card_controls_hint) }
+                SettingCard(stringResource(R.string.setup_card_controls), detail, "card:controls", m) {
+                    host.open = if (host.open == "controls") null else "controls"
+                }
+            } else add { m ->
+                SettingCard(stringResource(R.string.setup_card_controls), stringResource(R.string.setup_card_controls_hint), "card:controls", m, controller.onMapping)
+            }
+        }
         if (steamCard != null) add(steamCard)
         val cardStore = com.droiddeck.launcher.stores.Store.byId(game?.source.orEmpty())?.takeIf { it == com.droiddeck.launcher.stores.Store.EPIC || it == com.droiddeck.launcher.stores.Store.GOG }
         if (cardStore != null && game?.gameFiles != null) add { m ->
@@ -1108,6 +1152,138 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
         if (host.open == "scaling-filter") {
             Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 scalingFilterMenuContent()
+            }
+        }
+        if (host.open == "controls" && frameGenProfileKey != null && game != null) {
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                GameControlsPanel(
+                    gameName = game.name,
+                    steamGame = game.source == com.droiddeck.launcher.frontend.Library.SOURCE_STEAM,
+                    oscMode = gameOscOverride,
+                    touchMode = gameTouchOverride,
+                    library = inputLibrary,
+                    gameKey = frameGenProfileKey,
+                    onPickOsc = { picked ->
+                        SessionPrefs.setGameOscMode(context, frameGenProfileKey, picked)
+                        gameOscOverride = picked
+                    },
+                    onPickTouch = { picked ->
+                        SessionPrefs.setGameTouchMode(context, frameGenProfileKey, picked)
+                        gameTouchOverride = picked
+                    },
+                    onPickProfile = { profileId ->
+                        runCatching {
+                            com.droiddeck.launcher.input.InputLibraries.update(context) { lib ->
+                                lib.withGameProfile(frameGenProfileKey, game.name, profileId)
+                            }
+                        }.onSuccess { inputLibrary = it }
+                    },
+                    onReset = {
+                        SessionPrefs.clearGameControls(context, frameGenProfileKey)
+                        gameOscOverride = null
+                        gameTouchOverride = null
+                        runCatching {
+                            com.droiddeck.launcher.input.InputLibraries.update(context) { lib ->
+                                listOf(frameGenProfileKey, "game:$frameGenProfileKey").fold(lib) { cur, k -> cur.resetGame(k) }
+                            }
+                        }.onSuccess { inputLibrary = it }
+                    },
+                    onOpenGlobalEditor = controller?.onMapping,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun GameControlsPanel(
+    gameName: String,
+    steamGame: Boolean,
+    oscMode: String?,
+    touchMode: String?,
+    library: com.droiddeck.launcher.input.InputLibrary,
+    gameKey: String,
+    onPickOsc: (String?) -> Unit,
+    onPickTouch: (String?) -> Unit,
+    onPickProfile: (String?) -> Unit,
+    onReset: () -> Unit,
+    onOpenGlobalEditor: (() -> Unit)?,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val followGlobal = stringResource(R.string.game_controls_follow_global)
+    val selectedProfile = library.games[gameKey]?.profile ?: library.games["game:$gameKey"]?.profile
+    val hasOverride = oscMode != null || touchMode != null || library.games.containsKey(gameKey) || library.games.containsKey("game:$gameKey")
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().tabPanel().padding(12.dp),
+    ) {
+        Text(stringResource(R.string.game_controls_osc_title), style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val oscOptions = listOfNotNull(
+                null to followGlobal,
+                SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto),
+                SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
+                if (steamGame) SessionPrefs.OSC_STEAM_TOUCH to stringResource(R.string.osc_steam_touch) else null,
+                SessionPrefs.OSC_NEVER to stringResource(R.string.widgets_off),
+            )
+            for ((value, label) in oscOptions) {
+                val active = oscMode == value
+                OutlinedButton(
+                    onClick = { onPickOsc(value) },
+                    colors = if (active) ButtonDefaults.outlinedButtonColors(containerColor = colors.primary.copy(alpha = 0.16f)) else ButtonDefaults.outlinedButtonColors(),
+                ) { Text(label) }
+            }
+        }
+        Text(stringResource(R.string.game_controls_touch_title), style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val touchOptions = listOf(
+                null to followGlobal,
+                SessionPrefs.TOUCH_AUTO to stringResource(R.string.common_auto),
+                SessionPrefs.TOUCH_PAD to stringResource(R.string.mode_touch_touchpad),
+                SessionPrefs.TOUCH_DIRECT to stringResource(R.string.mode_touch_direct),
+                SessionPrefs.TOUCH_GESTURES to stringResource(R.string.mode_touch_gestures),
+                SessionPrefs.TOUCH_OFF to stringResource(R.string.widgets_off),
+            )
+            for ((value, label) in touchOptions) {
+                val active = touchMode == value
+                OutlinedButton(
+                    onClick = { onPickTouch(value) },
+                    colors = if (active) ButtonDefaults.outlinedButtonColors(containerColor = colors.primary.copy(alpha = 0.16f)) else ButtonDefaults.outlinedButtonColors(),
+                ) { Text(label) }
+            }
+        }
+        Text(stringResource(R.string.game_controls_profile_title), style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val profileOptions = listOf<Pair<String?, String>>(null to followGlobal) +
+                library.profiles.map { it.id to profileLabel(context, it) }
+            for ((id, label) in profileOptions) {
+                val active = selectedProfile == id
+                OutlinedButton(
+                    onClick = { onPickProfile(id) },
+                    colors = if (active) ButtonDefaults.outlinedButtonColors(containerColor = colors.primary.copy(alpha = 0.16f)) else ButtonDefaults.outlinedButtonColors(),
+                ) { Text(label) }
+            }
+        }
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (hasOverride) {
+                SecondaryButton(stringResource(R.string.game_controls_reset), compact = true, onClick = onReset)
+            }
+            if (onOpenGlobalEditor != null) {
+                SecondaryButton(stringResource(R.string.game_controls_global_editor), compact = true, onClick = onOpenGlobalEditor)
             }
         }
     }
