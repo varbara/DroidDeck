@@ -209,6 +209,22 @@
       "origin": "https://ai.google.dev/edge/mediapipe",
       "source_revision": "unverified",
       "note": "Model data; see tools/packs/tracking provenance, not an executable."
+    },
+    {
+      "path": "tools/linuxfs/overlay/usr/local/lib/droiddeck-emu/speedhack/x64/version.dll",
+      "sha256": "759cba427e79826aae0b180c4b44ecf2917793aa7b2a620c83226aee10fe1ebd",
+      "status": "prebuilt-exception",
+      "origin": "https://github.com/Nukem9/speedhack-rs",
+      "source_revision": "prebuilt release",
+      "note": "Checked-in 64-bit Windows speedhack-rs proxy version.dll for optional per-game speed control."
+    },
+    {
+      "path": "tools/linuxfs/overlay/usr/local/lib/droiddeck-emu/speedhack/x86/version.dll",
+      "sha256": "e4a2861b8b96289dcd5fa254c62046c57f16ff9bdfce06138e3b52f57dc1553c",
+      "status": "prebuilt-exception",
+      "origin": "https://github.com/Nukem9/speedhack-rs",
+      "source_revision": "prebuilt release",
+      "note": "Checked-in 32-bit Windows speedhack-rs proxy version.dll for optional per-game speed control."
     }
   ]
 }
