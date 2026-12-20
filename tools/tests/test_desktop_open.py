@@ -806,7 +806,7 @@ class ProtonRunTest(Temp):
         self.assertEqual(argv, [entry, "waitforexitandrun", str(program), "-fullscreen"])
         self.assertEqual(env["SteamAppId"], "413150")
         self.assertEqual(env["DROIDDECK_DESKTOP_PROGRAM"], str(program))
-        self.assertTrue((self.root / "steamapps/compatdata/413150").is_dir())
+        self.assertTrue((self.root / "steamapps/compatdata/shared-droiddeck-proton-11-arm64").is_dir())
 
     def run_main(self, argv):
         self.depot()
@@ -833,9 +833,13 @@ class ProtonRunTest(Temp):
         entry, argv, env = calls[0]
         self.assertEqual(argv[1:], ["waitforexitandrun", str(program), "-dx11", "-name=Two Words", "-windowed"])
         self.assertEqual((env["SteamAppId"], env["STEAM_COMPAT_DATA_PATH"]),
-                         ("413150", str(self.root / "steamapps/compatdata/413150")))
+                         ("413150", str(self.root / "steamapps/compatdata/shared-droiddeck-proton-11-arm64")))
         self.assertEqual(dirs, [str(program.parent)])
         self.assertNotIn("DROIDDECK_DESKTOP_PROGRAM", env)
+        with mock.patch.dict(os.environ, {"DROIDDECK_SHARED_PREFIX": "0"}):
+            code2, calls2, _ = self.run_main(["--app", "413150", "--options", "-windowed"])
+        self.assertIsNone(code2)
+        self.assertEqual(calls2[0][2]["STEAM_COMPAT_DATA_PATH"], str(self.root / "steamapps/compatdata/413150"))
 
     def test_without_steam_a_game_steam_cannot_start_is_refused(self):
         self.write("Steam/appcache/appinfo.vdf", appinfo({413150: STARDEW}))
