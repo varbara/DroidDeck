@@ -986,5 +986,90 @@ class ProtonRunTest(Temp):
         self.assertEqual(split("\"unterminated -x"), ({}, ["\"unterminated", "-x"]))
 
 
+class GbeRegistryTest(Temp):
+    def test_scrub_removes_activeprocess_and_gbe_lines_but_keeps_other_keys(self):
+        compat = self.tmp / "compat"
+        reg = self.write("compat/pfx/user.reg",
+                         'WINE REGISTRY Version 2\n'
+                         '[Software\\\\Valve\\\\Steam\\\\ActiveProcess] 123\n'
+                         '"SteamClientDll"="Z:\\\\dd-gbe\\\\steamclient.dll"\n'
+                         '"pid"=dword:00001234\n'
+                         '\n'
+                         '[Software\\\\Valve\\\\Steam] 456\n'
+                         '"SteamPath"="Z:\\\\dd-gbe\\\\steam"\n'
+                         '"SteamExe"="Z:\\\\ColdClientLoader\\\\steam.exe"\n'
+                         '"AutoLoginUser"="player"\n'
+                         '\n')
+        version = self.write("compat/version", "lexicographic num 1\n")
+        RUN["scrub_gbe_registry"](str(compat))
+        text = reg.read_text()
+        self.assertNotIn("ActiveProcess", text)
+        self.assertNotIn("dd-gbe", text)
+        self.assertNotIn("ColdClientLoader", text)
+        self.assertNotIn("SteamClientDll", text)
+        self.assertIn('"AutoLoginUser"="player"', text)
+        self.assertTrue(version.exists())
+
+    def test_scrub_is_a_noop_without_user_reg(self):
+        RUN["scrub_gbe_registry"](str(self.tmp / "missing"))
+
+
+class MirrorRemoteSavesTest(Temp):
+    def setUp(self):
+        super().setUp()
+        self.root = self.tmp / "Steam"
+        self.write("Steam/config/loginusers.vdf",
+                   '"users"\n{\n\t"76561198352563669"\n\t{\n\t\t"MostRecent"\t\t"1"\n\t}\n}\n')
+        self.compat = self.tmp / "compat"
+        self.gse = self.compat / "pfx/drive_c/users/steamuser/AppData/Roaming/GSE Saves/413150/remote"
+        self.user = self.root / "userdata/392297941/413150/remote"
+
+    def test_mirror_copies_newer_files_both_ways_without_overwriting_newer(self):
+        gse_new = self.gse / "sub/gse_new.bin"
+        gse_new.parent.mkdir(parents=True)
+        gse_new.write_bytes(b"new-gse")
+        gse_old = self.gse / "gse_old.bin"
+        gse_old.write_bytes(b"old-gse")
+        user_new = self.user / "sub/user_new.bin"
+        user_new.parent.mkdir(parents=True)
+        user_new.write_bytes(b"new-user")
+        user_old = self.user / "user_old.bin"
+        user_old.write_bytes(b"old-user")
+        os.utime(gse_new, (2000, 2000))
+        os.utime(gse_old, (1000, 1000))
+        os.utime(user_new, (2000, 2000))
+        os.utime(user_old, (1000, 1000))
+        # Newer file on the GSE side must overwrite the older userdata copy.
+        (self.user / "sub").mkdir(parents=True, exist_ok=True)
+        (self.user / "sub/gse_new.bin").write_bytes(b"old-user")
+        os.utime(self.user / "sub/gse_new.bin", (1000, 1000))
+        # Newer file on the userdata side must overwrite the older GSE copy.
+        (self.gse / "sub").mkdir(parents=True, exist_ok=True)
+        (self.gse / "sub/user_new.bin").write_bytes(b"old-gse")
+        os.utime(self.gse / "sub/user_new.bin", (1000, 1000))
+        RUN["mirror_remote_saves"](str(self.compat), str(self.root), "413150")
+        self.assertEqual((self.user / "sub/gse_new.bin").read_bytes(), b"new-gse")
+        self.assertEqual((self.gse / "sub/user_new.bin").read_bytes(), b"new-user")
+        self.assertEqual((self.user / "user_old.bin").read_bytes(), b"old-user")
+        self.assertEqual((self.gse / "user_old.bin").read_bytes(), b"old-user")
+        self.assertEqual((self.gse / "gse_old.bin").read_bytes(), b"old-gse")
+        self.assertEqual((self.user / "gse_old.bin").read_bytes(), b"old-gse")
+
+    def test_mirror_uses_single_numeric_userdata_dir_when_loginuser_missing(self):
+        (self.root / "config/loginusers.vdf").unlink()
+        self.gse.mkdir(parents=True)
+        (self.gse / "save.dat").write_bytes(b"data")
+        other = self.root / "userdata/123456"
+        other.mkdir(parents=True)
+        RUN["mirror_remote_saves"](str(self.compat), str(self.root), "413150")
+        self.assertEqual((other / "413150/remote/save.dat").read_bytes(), b"data")
+
+    def test_mirror_ignores_non_numeric_appid(self):
+        self.gse.mkdir(parents=True)
+        (self.gse / "save.dat").write_bytes(b"data")
+        RUN["mirror_remote_saves"](str(self.compat), str(self.root), "not-an-app")
+        self.assertFalse(self.user.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

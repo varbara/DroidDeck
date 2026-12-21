@@ -57,4 +57,31 @@ class SteamCloudSyncTest {
         GameEnvironmentStore.setGameSharedPrefix(context, appId.toString(), false)
         assertEquals(File(compatRoot, appId.toString()), SteamCloudSync.resolveCompatDir(context, appId, compatRoot))
     }
+
+    @Test
+    fun mirrorCopiesNewerSavesBothWaysAndKeepsNewerFiles() {
+        val root = File(context.cacheDir, "cloud-mirror-test").apply { deleteRecursively(); mkdirs() }
+        val steamRoot = File(root, "steam")
+        val compatDir = File(root, "compat")
+        val gseRemote = File(compatDir, "pfx/drive_c/users/steamuser/AppData/Roaming/GSE Saves/$appId/remote")
+        val userRemote = File(steamRoot, "userdata/123456/$appId/remote")
+        gseRemote.mkdirs()
+        userRemote.mkdirs()
+
+        val gseNewer = File(gseRemote, "from-gse.sav").apply { writeText("gse-new"); setLastModified(2_000) }
+        File(userRemote, "from-gse.sav").apply { writeText("user-old"); setLastModified(1_000) }
+        File(gseRemote, "user-wins.sav").apply { writeText("gse-old"); setLastModified(1_000) }
+        val userNewer = File(userRemote, "user-wins.sav").apply { writeText("user-new"); setLastModified(2_000) }
+        val userSource = File(userRemote, "from-user.sav").apply { writeText("user-new"); setLastModified(2_000) }
+        File(gseRemote, "from-user.sav").apply { writeText("gse-old"); setLastModified(1_000) }
+
+        SteamCloudSync.mirrorGseAndUserdata(steamRoot, compatDir, appId)
+
+        assertEquals("gse-new", File(userRemote, "from-gse.sav").readText())
+        assertEquals(gseNewer.lastModified(), File(userRemote, "from-gse.sav").lastModified())
+        assertEquals("user-new", File(gseRemote, "user-wins.sav").readText())
+        assertEquals(userNewer.lastModified(), File(gseRemote, "user-wins.sav").lastModified())
+        assertEquals("user-new", File(gseRemote, "from-user.sav").readText())
+        assertEquals(userSource.lastModified(), File(gseRemote, "from-user.sav").lastModified())
+    }
 }

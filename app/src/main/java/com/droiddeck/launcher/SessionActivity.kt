@@ -1000,7 +1000,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             finish()
             return
         }
-        if (savedInstanceState == null && !SessionState.running && !com.droiddeck.launcher.stores.steam.SteamStore.downloading()) {
+        val noSteamDirectGame = intent.getStringExtra(SessionService.EXTRA_MODE) == SessionService.MODE_RUN &&
+            intent.getStringExtra(SessionService.EXTRA_PROGRAM) == com.droiddeck.launcher.session.NoSteamLaunch.PROTON_RUN
+        if (savedInstanceState == null && !SessionState.running && !com.droiddeck.launcher.stores.steam.SteamStore.downloading() &&
+            !noSteamDirectGame) {
             // The Steam client signs in itself; the store's own sign-in must not overlap it.
             Thread({ com.droiddeck.launcher.stores.steam.SteamEngine.forget() }, "steam-store-signout").start()
         }

@@ -1195,6 +1195,123 @@ def prepare_isolated_nosteam_prefix(steam_compatdata: str, nosteam_compatdata: s
         os.makedirs(nosteam_compatdata, exist_ok=True)
 
 
+def scrub_gbe_registry(compat: str) -> None:
+    reg_path = os.path.join(compat, "pfx", "user.reg")
+    if not os.path.isfile(reg_path):
+        return
+    try:
+        with open(reg_path, encoding="utf-8", errors="replace") as f:
+            original = f.read()
+    except OSError:
+        return
+    markers = ("dd-gbe", "coldclientloader", "droiddeck-emu", "steamclient_loader")
+    lines = original.splitlines(keepends=True)
+    out = []
+    changed = False
+    skip_section = False
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("[") and "]" in line:
+            key = line[1:line.index("]")].strip().lower()
+            skip_section = key in (r"software\valve\steam\activeprocess",
+                                   r"software\\valve\\steam\\activeprocess")
+            if skip_section:
+                changed = True
+                i += 1
+                continue
+            out.append(line)
+            i += 1
+            continue
+        if skip_section:
+            i += 1
+            continue
+        low = line.lstrip().lower()
+        if low.startswith('"steamclientdll"='):
+            changed = True
+            while line.rstrip("\r\n").endswith("\\") and i + 1 < len(lines):
+                i += 1
+                line = lines[i]
+            i += 1
+            continue
+        entry = [line]
+        while entry[-1].rstrip("\r\n").endswith("\\") and i + 1 < len(lines):
+            i += 1
+            entry.append(lines[i])
+        text = "".join(entry)
+        text_low = text.lower()
+        if any(marker in text_low for marker in markers):
+            changed = True
+        elif (low.startswith('"steampath"=') or low.startswith('"steamexe"=')) and (
+                "hex(1):" in text_low or '=""' in text_low):
+            changed = True
+        else:
+            out.extend(entry)
+        i += 1
+    if not changed:
+        return
+    tmp = "%s.dd-%d" % (reg_path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("".join(out))
+        os.replace(tmp, reg_path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def mirror_remote_saves(compat: str, root: str, appid: str) -> None:
+    try:
+        if not (appid.isdigit() and 0 < int(appid) < STEAM_APP_LIMIT):
+            return
+        gse_remote = os.path.join(
+            compat, "pfx", "drive_c", "users", "steamuser",
+            "AppData", "Roaming", "GSE Saves", appid, "remote")
+        userdata_root = os.path.join(root, "userdata")
+        acct = None
+        try:
+            steamid, _ = read_steam_user(root)
+            preferred = str(int(steamid) - 76561197960265728)
+            if os.path.isdir(os.path.join(userdata_root, preferred)):
+                acct = preferred
+        except (OSError, ValueError, TypeError):
+            pass
+        if acct is None:
+            try:
+                numeric = sorted(
+                    name for name in os.listdir(userdata_root)
+                    if name.isdigit() and os.path.isdir(os.path.join(userdata_root, name)))
+            except OSError:
+                numeric = []
+            if len(numeric) == 1:
+                acct = numeric[0]
+        if acct is None:
+            return
+        userdata_remote = os.path.join(userdata_root, acct, appid, "remote")
+        for src_root, dst_root in ((userdata_remote, gse_remote), (gse_remote, userdata_remote)):
+            if not os.path.isdir(src_root):
+                continue
+            for dirpath, _, filenames in os.walk(src_root):
+                rel_dir = os.path.relpath(dirpath, src_root)
+                dst_dir = dst_root if rel_dir == "." else os.path.join(dst_root, rel_dir)
+                for name in filenames:
+                    src = os.path.join(dirpath, name)
+                    if os.path.islink(src) or not os.path.isfile(src):
+                        continue
+                    dst = os.path.join(dst_dir, name)
+                    try:
+                        if os.path.exists(dst) and os.stat(src).st_mtime <= os.stat(dst).st_mtime:
+                            continue
+                        os.makedirs(dst_dir, exist_ok=True)
+                        shutil.copy2(src, dst)
+                    except OSError:
+                        continue
+    except OSError:
+        return
+
+
 def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
     if os.environ.get("DD_STEAM_EMU", "1") == "0" or program.lower().endswith(".msi"):
         return None
@@ -1247,6 +1364,8 @@ def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
             except OSError as exc:
                 say("steam-emu: could not link %s (%s)" % (name, exc))
     appid = resolve_emu_appid(target, program)
+    scrub_gbe_registry(compat)
+    mirror_remote_saves(compat, root, appid)
     extra_dlls = os.path.join(gbe, "extra_dlls")
     lines = [
         "[SteamClient]",

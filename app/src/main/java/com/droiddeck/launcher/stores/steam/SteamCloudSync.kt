@@ -148,12 +148,50 @@ object SteamCloudSync {
         }
     }
 
+    internal fun mirrorGseAndUserdata(steamRoot: File, compatDir: File, appId: Int) {
+        runCatching {
+            if (appId <= 0) return
+            val gseRemote = File(compatDir, "pfx/drive_c/users/steamuser/AppData/Roaming/GSE Saves/$appId/remote")
+            val userdata = File(steamRoot, "userdata")
+            val accounts = userdata.listFiles().orEmpty().filter {
+                it.isDirectory && it.name != "0" && it.name != "anonymous" && it.name.all { c -> c.isDigit() }
+            }
+            if (accounts.isEmpty()) return
+            val account = accounts.maxByOrNull { it.lastModified() } ?: return
+            val remote = File(account, "$appId/remote")
+            copyNewerFiles(gseRemote, remote)
+            copyNewerFiles(remote, gseRemote)
+        }.onFailure { Log.w(TAG, "mirror $appId: ${it.message ?: it.javaClass.simpleName}") }
+    }
+
+    private fun copyNewerFiles(srcDir: File, dstDir: File) {
+        if (!srcDir.isDirectory) return
+        runCatching {
+            srcDir.walkTopDown().forEach { src ->
+                runCatching {
+                    if (!src.isFile) return@runCatching
+                    val dst = File(dstDir, src.relativeTo(srcDir).path)
+                    if (!dst.exists() || src.lastModified() > dst.lastModified()) {
+                        dst.parentFile?.mkdirs()
+                        src.copyTo(dst, overwrite = true)
+                        dst.setLastModified(src.lastModified())
+                    }
+                }.onFailure { Log.w(TAG, "mirror copy ${src.path}: ${it.message ?: it.javaClass.simpleName}") }
+            }
+        }.onFailure { Log.w(TAG, "mirror scan ${srcDir.path}: ${it.message ?: it.javaClass.simpleName}") }
+    }
+
     private fun sync(context: Context, appId: Int, direction: String) {
         syncManual(context, appId, direction)
     }
 
     fun syncBeforeLaunch(context: Context, appId: Long, installDirOverride: File? = null) {
         if (appId <= 0 || appId >= 0x80000000L) return
+        runCatching {
+            resolve(context, appId.toInt(), installDirOverride)?.let { paths ->
+                mirrorGseAndUserdata(File(paths.steamRoot), File(paths.compatDir), appId.toInt())
+            }
+        }.onFailure { Log.w(TAG, "mirror before launch $appId: ${it.message ?: it.javaClass.simpleName}") }
         val future = launchSyncExecutor.submit { syncManual(context, appId.toInt(), "down", installDirOverride) }
         try {
             future.get(10, TimeUnit.SECONDS)
@@ -171,6 +209,17 @@ object SteamCloudSync {
 
     fun syncAfterExit(context: Context, appId: Int) {
         if (appId <= 0) return
-        sync(context, appId, "up")
+        runCatching {
+            resolve(context, appId)?.let { paths ->
+                mirrorGseAndUserdata(File(paths.steamRoot), File(paths.compatDir), appId)
+            }
+        }.onFailure { Log.w(TAG, "mirror after exit $appId: ${it.message ?: it.javaClass.simpleName}") }
+        val first = syncManual(context, appId, "up")
+        if (!first.ok) {
+            Log.w(TAG, "cloud up $appId failed (${first.error ?: "unknown"}); retrying in 1500ms")
+            runCatching { Thread.sleep(1500L) }
+            val retry = syncManual(context, appId, "up")
+            if (!retry.ok) Log.w(TAG, "cloud up $appId retry failed: ${retry.error ?: "unknown"}")
+        }
     }
 }
