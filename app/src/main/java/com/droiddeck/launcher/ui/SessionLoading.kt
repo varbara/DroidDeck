@@ -138,6 +138,7 @@ private fun stageOf(topic: LoadingState.Topic, steam: Boolean): Int = when (topi
     LoadingState.Topic.RUNTIME -> 0
     LoadingState.Topic.SESSION -> 1
     LoadingState.Topic.DESKTOP -> if (steam) -1 else 1
+    LoadingState.Topic.OPENING -> if (steam) -1 else 2
     LoadingState.Topic.STEAM_STARTING -> if (steam) 3 else -1
     LoadingState.Topic.STEAM -> if (steam) 2 else -1
     LoadingState.Topic.OTHER -> -1

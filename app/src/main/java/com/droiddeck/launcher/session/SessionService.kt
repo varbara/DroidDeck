@@ -607,10 +607,51 @@ class SessionService : Service() {
         val runtimeDir = File(filesDir, ".wayland-rt").apply { mkdirs() }
         killStragglers()
         val stillStarting = { gen == sessionGen && SessionState.running }
-        val prootPack = LinuxRuntime.patchedProot(this) || AddonPack.PROOT.await(this, stillStarting)
-        val directAudioPack = AddonPack.DIRECTAUDIO.await(this, stillStarting)
         val systemVulkan = SystemVulkanDriver.usesDefault(SessionPrefs.linuxDriver(this))
-        val powerVrPack = !systemVulkan || (stillStarting() && AddonPack.POWERVR.await(this, stillStarting))
+        val prootReady = LinuxRuntime.patchedProot(this)
+        val directAudioReady = AddonPack.DIRECTAUDIO.installed(this)
+        val powerVrReady = !systemVulkan || AddonPack.POWERVR.installed(this)
+        val prootPack: Boolean
+        val directAudioPack: Boolean
+        val powerVrPack: Boolean
+        if (prootReady && directAudioReady && powerVrReady) {
+            prootPack = true
+            directAudioPack = true
+            powerVrPack = true
+        } else {
+            val packResults = BooleanArray(3)
+            val packErrors = arrayOfNulls<Throwable>(3)
+            val packLatch = java.util.concurrent.CountDownLatch(3)
+            val service = this
+            fun awaitPack(index: Int, name: String, block: () -> Boolean) {
+                Thread({
+                    try {
+                        packResults[index] = block()
+                    } catch (t: Throwable) {
+                        packErrors[index] = t
+                    } finally {
+                        packLatch.countDown()
+                    }
+                }, "addon-pack-$name").apply { isDaemon = true }.start()
+            }
+            awaitPack(0, "proot") { LinuxRuntime.patchedProot(service) || AddonPack.PROOT.await(service, stillStarting) }
+            awaitPack(1, "directaudio") { AddonPack.DIRECTAUDIO.await(service, stillStarting) }
+            awaitPack(2, "powervr") { !systemVulkan || (stillStarting() && AddonPack.POWERVR.await(service, stillStarting)) }
+            var interrupted = false
+            while (true) {
+                try {
+                    packLatch.await()
+                    break
+                } catch (e: InterruptedException) {
+                    interrupted = true
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt()
+            packErrors.firstOrNull { it != null }?.let { throw it }
+            prootPack = packResults[0]
+            directAudioPack = packResults[1]
+            powerVrPack = packResults[2]
+        }
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while add-on packs were downloading")
             return
@@ -669,7 +710,7 @@ class SessionService : Service() {
             Log.i(TAG, "session stopped while earlier session logs were being collected")
             return
         }
-        SessionArtifacts.finishAbandoned(this, beforeGuestStart = true)
+        if (SessionState.mode != MODE_RUN) SessionArtifacts.finishAbandoned(this, beforeGuestStart = true)
         VacDiagnostics.arm(this)
         com.droiddeck.launcher.agent.AgentGuest.reset(this, gameFocusListener)
         com.droiddeck.launcher.stores.gog.GogComet.begin()
@@ -1033,8 +1074,9 @@ class SessionService : Service() {
         }
         // the guest's audio, and a thawed game's ring handed over by ddsnap, connect to the relay as they start
         components.firstNotNullOfOrNull { it as? DirectAudioRelayComponent }?.let { relay ->
-            if (!SessionEvents.step("audio-relay") { relay.awaitListening(RELAY_LISTEN_TIMEOUT_MS) }) {
-                Log.w(TAG, "audio: the DirectAudio relay did not accept connections within $RELAY_LISTEN_TIMEOUT_MS ms")
+            val relayTimeoutMs = if (SessionState.mode == MODE_RUN) minOf(RELAY_LISTEN_TIMEOUT_MS, 500L) else RELAY_LISTEN_TIMEOUT_MS
+            if (!SessionEvents.step("audio-relay") { relay.awaitListening(relayTimeoutMs) }) {
+                Log.w(TAG, "audio: the DirectAudio relay did not accept connections within $relayTimeoutMs ms")
             }
         }
         if (!stillStarting()) {

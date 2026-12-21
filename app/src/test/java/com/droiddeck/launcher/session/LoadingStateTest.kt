@@ -33,4 +33,9 @@ class LoadingStateTest {
     @Test fun otherStepsAreNotClientDownloads() {
         assertNull(LoadingState.clientDownload("== STEP 17:38:14 checking the Steam client (a first run downloads it)"))
     }
+
+    @Test fun startingTheGameIsOpeningForDesktopLaunches() {
+        assertEquals(LoadingState.Topic.OPENING, LoadingState.topicOf("Starting game", steam = false))
+        assertEquals(LoadingState.Topic.OTHER, LoadingState.topicOf("Starting game", steam = true))
+    }
 }

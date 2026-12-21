@@ -151,7 +151,7 @@ class LoadingState(context: Context, private val steam: Boolean = true) {
         }
     }
 
-    enum class Topic { RUNTIME, SESSION, DESKTOP, STEAM, STEAM_STARTING, OTHER }
+    enum class Topic { RUNTIME, SESSION, DESKTOP, OPENING, STEAM, STEAM_STARTING, OTHER }
 
     companion object {
         private const val FIRST_DONE = "first_done"
@@ -161,6 +161,7 @@ class LoadingState(context: Context, private val steam: Boolean = true) {
                 "linux runtime" in t -> Topic.RUNTIME
                 "starting the session" in t -> Topic.SESSION
                 !steam && "desktop" in t -> Topic.DESKTOP
+                !steam && "starting game" in t -> Topic.OPENING
                 steam && "starting the steam client" in t -> Topic.STEAM_STARTING
                 steam && ("steam" in t || "client" in t || "proton" in t || "library" in t || "compatibility" in t) -> Topic.STEAM
                 else -> Topic.OTHER

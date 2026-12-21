@@ -209,6 +209,7 @@ BUSCONF
 
 prepare_locale() {
   local dir=/usr/lib/locale stamp=/usr/lib/locale/.droiddeck-archive want have= pkg
+  [ "$mode" = run ] && [ -f "$stamp" ] && [ -f "$dir/locale-archive" ] && return 0
   if [ -d /var/lib/pacman/local ]; then
     pkg=(/var/lib/pacman/local/glibc-[0-9]*)
     want=${pkg[0]##*/}
@@ -227,7 +228,8 @@ prepare_locale() {
 [ -z "${DD_INSIDE:-}" ] && prepare_locale
 
 clear_stale_tmp() {
-  local running names=() n
+  local running names=() n age=()
+  [ "${1:-}" = bg ] && age=(-mmin +1)
   running=$(pgrep -af 'steamwebhelper|steamrtarm64/steam|steamrt64/steam|--type=|droiddeck-appimage-run|dbus-run-session|dbus-daemon.*--session|dbus-launch|kwin|plasmashell' 2>/dev/null)
   case $running in
     *steamwebhelper* | *steamrtarm64/steam* | *steamrt64/steam*) ;;
@@ -245,11 +247,18 @@ clear_stale_tmp() {
     *) names+=(-o \( -type d -empty -name 'plasma-csd-generator.??????' \)) ;;
   esac
   [ ${#names[@]} -gt 0 ] || return 0
-  n=$(find /tmp -mindepth 1 -maxdepth 1 \( "${names[@]:1}" \) -print -exec rm -rf {} + 2>/dev/null | wc -l)
+  n=$(find /tmp -mindepth 1 -maxdepth 1 "${age[@]}" \( "${names[@]:1}" \) -print -exec rm -rf {} + 2>/dev/null | wc -l)
   [ "$n" -gt 0 ] && echo "== /tmp: cleared $n entries earlier sessions left"
   return 0
 }
-[ -z "${DD_INSIDE:-}" ] && clear_stale_tmp
+if [ -z "${DD_INSIDE:-}" ]; then
+  if [ "$mode" = run ]; then
+    clear_stale_tmp bg &
+    disown 2>/dev/null || true
+  else
+    clear_stale_tmp
+  fi
+fi
 if [ -z "${DD_INSIDE:-}" ]; then
   if [ "${DD_ZRAM:-0}" = 1 ]; then printf 0 > /tmp/.dd-zram; else rm -f /tmp/.dd-zram; fi
   rm -f /tmp/.dd-zram.hold
@@ -683,27 +692,32 @@ if [ -z "${DD_INSIDE:-}" ]; then
   fi
   device_fonts=/usr/local/share/fonts/android
   if [ -d "$device_fonts" ] && [ -d /etc/fonts/conf.d ] && command -v fc-cache >/dev/null 2>&1; then
-    fonts_rules=$(
-      echo '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd"><fontconfig>'
-      for pair in "zh-cn=Noto Sans CJK SC" "zh-sg=Noto Sans CJK SC" "zh-tw=Noto Sans CJK TC" "zh-hk=Noto Sans CJK HK" \
-        "zh-mo=Noto Sans CJK HK" "ja=Noto Sans CJK JP" "ko=Noto Sans CJK KR" "th=Noto Sans Thai"; do
-        printf '<match target="pattern"><test name="lang" compare="contains"><string>%s</string></test><edit name="family" mode="prepend_first"><string>%s</string></edit></match>\n' \
-          "${pair%%=*}" "${pair#*=}"
-      done
-      echo '</fontconfig>'
-    )
     fonts_conf=/etc/fonts/conf.d/66-droiddeck-device-fonts.conf
-    [ -r "$fonts_conf" ] && [ "$fonts_rules" = "$(< "$fonts_conf")" ] || printf '%s\n' "$fonts_rules" > "$fonts_conf"
-    fonts_seen=$(ls -lL "$device_fonts" 2>/dev/null | md5sum)
     fonts_stamp=/var/cache/fontconfig/.droiddeck-android-fonts
-    if [ ! -r "$fonts_stamp" ] || [ "$fonts_seen" != "$(< "$fonts_stamp")" ]; then
-      fc-cache -f "${device_fonts%/*}" >/dev/null 2>&1 && printf '%s\n' "$fonts_seen" > "$fonts_stamp"
-      echo "== fontconfig: indexed $(ls "$device_fonts" | wc -l) device fonts, zh falls back to $(fc-match -f '%{family[0]}' ':lang=zh-cn' 2>/dev/null)"
+    if [ "$mode" = run ] && [ -r "$fonts_conf" ] && [ -r "$fonts_stamp" ]; then
+      :
+    else
+      fonts_rules=$(
+        echo '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd"><fontconfig>'
+        for pair in "zh-cn=Noto Sans CJK SC" "zh-sg=Noto Sans CJK SC" "zh-tw=Noto Sans CJK TC" "zh-hk=Noto Sans CJK HK" \
+          "zh-mo=Noto Sans CJK HK" "ja=Noto Sans CJK JP" "ko=Noto Sans CJK KR" "th=Noto Sans Thai"; do
+          printf '<match target="pattern"><test name="lang" compare="contains"><string>%s</string></test><edit name="family" mode="prepend_first"><string>%s</string></edit></match>\n' \
+            "${pair%%=*}" "${pair#*=}"
+        done
+        echo '</fontconfig>'
+      )
+      [ -r "$fonts_conf" ] && [ "$fonts_rules" = "$(< "$fonts_conf")" ] || printf '%s\n' "$fonts_rules" > "$fonts_conf"
+      fonts_seen=$(ls -lL "$device_fonts" 2>/dev/null | md5sum)
+      if [ ! -r "$fonts_stamp" ] || [ "$fonts_seen" != "$(< "$fonts_stamp")" ]; then
+        fc-cache -f "${device_fonts%/*}" >/dev/null 2>&1 && printf '%s\n' "$fonts_seen" > "$fonts_stamp"
+        echo "== fontconfig: indexed $(ls "$device_fonts" | wc -l) device fonts, zh falls back to $(fc-match -f '%{family[0]}' ':lang=zh-cn' 2>/dev/null)"
+      fi
     fi
   fi
-  for ((_i = 0; _i < 100; _i++)); do
+  for ((_i = 0; _i < 200; _i++)); do
+    [ -S "${XDG_RUNTIME_DIR:-}/${WAYLAND_DISPLAY:-}" ] || { sleep 0.05; continue; }
     wayland-info >/dev/null 2>&1 && break
-    sleep 0.1
+    sleep 0.05
   done
   if [[ "$mode" = steam || "$mode" = run ]] && [ "${DD_TEGRA_XWAYLAND:-0}" = 1 ]; then
     _dd_vtest=${DD_TEGRA_VIRGL_SOCKET:-}
@@ -919,11 +933,15 @@ case $mode in
       echo "== program cores: $cores"
       taskset -cp "$cores" $$ >/dev/null 2>&1 || true
     fi
-    python3 /usr/local/bin/droiddeck-pad-defaults 2>&1 || true
+    case $target in
+      /usr/local/bin/droiddeck-proton-run | */droiddeck-proton-run) ;;
+      *) python3 /usr/local/bin/droiddeck-pad-defaults 2>&1 || true ;;
+    esac
     if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]; then
       export WAYLAND_DISPLAY= XDG_SESSION_TYPE=x11
     fi
     run_program() {
+      step "Starting game"
       local rc=0 child sig forwarded=0
       { trap - INT QUIT; exec "$@"; } <&0 &
       child=$!
