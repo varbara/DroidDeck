@@ -349,6 +349,30 @@ if os.path.isdir(old_pfx):
                 except OSError:
                     pass
         elif os.path.islink(old_save):
+            source = os.path.realpath(old_save)
+            if os.path.isdir(source) and source != os.path.realpath(shared_save):
+                failed = []
+                for dirpath, dirnames, filenames in os.walk(source, onerror=failed.append):
+                    relative = os.path.relpath(dirpath, source)
+                    destination_dir = shared_save if relative == "." else os.path.join(shared_save, relative)
+                    try:
+                        os.makedirs(destination_dir, exist_ok=True)
+                    except OSError as exc:
+                        failed.append(exc)
+                        continue
+                    for name in filenames:
+                        source_file = os.path.join(dirpath, name)
+                        destination_file = os.path.join(destination_dir, name)
+                        try:
+                            if not os.path.isfile(source_file):
+                                continue
+                            if (os.path.exists(destination_file) and
+                                    os.stat(source_file).st_mtime <= os.stat(destination_file).st_mtime):
+                                continue
+                            shutil.copy2(source_file, destination_file)
+                        except OSError as exc:
+                            failed.append(exc)
+                            continue
             try:
                 os.unlink(old_save)
                 os.symlink(shared_save, old_save)

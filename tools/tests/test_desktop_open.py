@@ -825,6 +825,51 @@ class ProtonRunTest(Temp):
         (old_root / "from-game.bin").write_bytes(b"game")
         self.assertEqual((shared_root / "from-game.bin").read_bytes(), b"game")
 
+    def test_shared_prefix_matches_tool_folder_name_and_merges_retargeted_saves(self):
+        self.depot()
+        shutil.rmtree(self.root / "compatibilitytools.d/droiddeck-proton-11-arm64")
+        folder = "compatibilitytools.d/DroidDeck-Proton-11-19.5"
+        self.write("Steam/%s/compatibilitytool.vdf" % folder,
+                   TOOL_VDF % ("droiddeck-proton-11-arm64", "droiddeck-proton-11-arm64", "windows"))
+        self.write("Steam/%s/toolmanifest.vdf" % folder,
+                   '"manifest"\n{\n  "commandline" "/droiddeck-proton %verb%"\n}\n')
+        self.write("Steam/%s/droiddeck-proton" % folder, b"#!/bin/sh\n", 0o755)
+        roaming = "pfx/drive_c/users/steamuser/AppData/Roaming"
+        old_root = self.root / "steamapps/compatdata/413150" / roaming
+        old_root.parent.mkdir(parents=True)
+        other_root = self.root / "steamapps/compatdata/shared-other" / roaming
+        other_root.mkdir(parents=True)
+        now = time.time()
+        (other_root / "fresh.bin").write_bytes(b"fresh-from-other")
+        (other_root / "stale.bin").write_bytes(b"older-in-other")
+        (other_root / "fresh-dst.bin").write_bytes(b"newer-in-other")
+        os.utime(other_root / "fresh.bin", (now + 100, now + 100))
+        os.utime(other_root / "stale.bin", (now - 100, now - 100))
+        os.utime(other_root / "fresh-dst.bin", (now + 100, now + 100))
+        shared_root = self.root / "steamapps/compatdata/shared-DroidDeck-Proton-11-19.5" / roaming
+        shared_root.mkdir(parents=True)
+        (shared_root / "stale.bin").write_bytes(b"newer-in-target")
+        (shared_root / "fresh-dst.bin").write_bytes(b"older-in-target")
+        os.utime(shared_root / "stale.bin", (now + 100, now + 100))
+        os.utime(shared_root / "fresh-dst.bin", (now - 100, now - 100))
+        os.symlink(other_root, old_root)
+        program = self.game("413150", "Stardew Valley", "Stardew Valley.exe")
+        calls = []
+        with mock.patch.dict(os.environ, {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.root)}), \
+                mock.patch.object(RUN["os"], "execve", lambda *a: calls.append(a)), \
+                mock.patch.object(RUN["os"], "chdir"), mock.patch.dict(RUN, {"say": lambda message: None}):
+            self.assertIsNone(RUN["main"]([str(program)]))
+        entry, argv, env = calls[0]
+        self.assertEqual(entry, str(self.root / "compatibilitytools.d/DroidDeck-Proton-11-19.5/droiddeck-proton"))
+        self.assertEqual(env["STEAM_COMPAT_DATA_PATH"],
+                         str(self.root / "steamapps/compatdata/shared-DroidDeck-Proton-11-19.5"))
+        self.assertTrue(old_root.is_symlink())
+        self.assertEqual(os.path.realpath(old_root), os.path.realpath(shared_root))
+        self.assertEqual((shared_root / "fresh.bin").read_bytes(), b"fresh-from-other")
+        self.assertEqual((shared_root / "stale.bin").read_bytes(), b"newer-in-target")
+        self.assertEqual((shared_root / "fresh-dst.bin").read_bytes(), b"newer-in-other")
+        self.assertEqual((other_root / "fresh.bin").read_bytes(), b"fresh-from-other")
+
     def run_main(self, argv):
         self.depot()
         calls, dirs = [], []

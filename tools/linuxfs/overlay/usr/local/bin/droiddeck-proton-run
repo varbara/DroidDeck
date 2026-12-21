@@ -701,6 +701,32 @@ def shared_prefix_enabled(target, extra_scopes, env):
     return True
 
 
+def merge_newer_saves(source, destination):
+    failed = []
+    for dirpath, dirnames, filenames in os.walk(source, onerror=failed.append):
+        relative = os.path.relpath(dirpath, source)
+        destination_dir = destination if relative == "." else os.path.join(destination, relative)
+        try:
+            os.makedirs(destination_dir, exist_ok=True)
+        except OSError as exc:
+            failed.append(exc)
+            continue
+        for name in filenames:
+            source_file = os.path.join(dirpath, name)
+            destination_file = os.path.join(destination_dir, name)
+            try:
+                if not os.path.isfile(source_file):
+                    continue
+                if (os.path.exists(destination_file) and
+                        os.stat(source_file).st_mtime <= os.stat(destination_file).st_mtime):
+                    continue
+                shutil.copy2(source_file, destination_file)
+            except OSError as exc:
+                failed.append(exc)
+                continue
+    return failed
+
+
 def migrate_saves_to_shared_prefix(old_compatdata, shared_compatdata, appid, tool_name):
     try:
         os.makedirs(shared_compatdata, exist_ok=True)
@@ -750,6 +776,9 @@ def migrate_saves_to_shared_prefix(old_compatdata, shared_compatdata, appid, too
                 except OSError:
                     pass
         elif os.path.islink(old_save):
+            source = os.path.realpath(old_save)
+            if os.path.isdir(source) and source != os.path.realpath(shared_save):
+                merge_newer_saves(source, shared_save)
             try:
                 os.unlink(old_save)
                 os.symlink(shared_save, old_save)
@@ -1495,8 +1524,9 @@ def main(argv):
     folder, command = available[name]
     if target.kind == "steam" and shared_prefix_enabled(target, extra_scopes, os.environ):
         old_compat = target.compatdata
-        target.compatdata = os.path.join(os.path.dirname(old_compat), shared_prefix_slug(name))
-        migrate_saves_to_shared_prefix(old_compat, target.compatdata, target.appid, name)
+        tool_dir_name = os.path.basename(folder.rstrip(os.sep)) or name
+        target.compatdata = os.path.join(os.path.dirname(old_compat), shared_prefix_slug(tool_dir_name))
+        migrate_saves_to_shared_prefix(old_compat, target.compatdata, target.appid, tool_dir_name)
     os.makedirs(target.compatdata, exist_ok=True)
     env = environment(os.environ, target, folder, root, window, game_id)
     env.update(extra)

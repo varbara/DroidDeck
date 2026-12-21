@@ -95,12 +95,27 @@ fn safe_relative_path(raw: &str) -> Option<PathBuf> {
     (!rel.as_os_str().is_empty()).then_some(rel)
 }
 
+fn canonical_prefix(prefix: &str) -> String {
+    let trimmed = prefix.trim().trim_end_matches(|c| c == '/' || c == '\\');
+    match trimmed.to_ascii_lowercase().as_str() {
+        "" | "steamuserdata" | "userdata" => String::new(),
+        "winappdatalocal" | "%winappdatalocal%" => "%WinAppDataLocal%".to_string(),
+        "winappdatalocallow" | "%winappdatalocallow%" => "%WinAppDataLocalLow%".to_string(),
+        "winappdataroaming" | "%winappdataroaming%" => "%WinAppDataRoaming%".to_string(),
+        "winmydocuments" | "%winmydocuments%" => "%WinMyDocuments%".to_string(),
+        "winsavedgames" | "%winsavedgames%" => "%WinSavedGames%".to_string(),
+        "gameinstall" | "%gameinstall%" => "%GameInstall%".to_string(),
+        _ => trimmed.to_string(),
+    }
+}
+
 fn cloud_key(prefix: &str, rel: &Path) -> String {
     let rel_str = rel.to_string_lossy().replace('\\', "/");
-    if prefix.is_empty() || prefix.eq_ignore_ascii_case("steamuserdata") || prefix.eq_ignore_ascii_case("userdata") {
+    let canon = canonical_prefix(prefix);
+    if canon.is_empty() {
         rel_str
     } else {
-        format!("{}/{}", prefix.trim_end_matches(&['/', '\\'][..]), rel_str)
+        format!("{canon}/{rel_str}")
     }
 }
 
@@ -111,7 +126,11 @@ fn prefix_base_dir(
     compat_dir: &Path,
 ) -> Option<PathBuf> {
     let steamuser = compat_dir.join("pfx/drive_c/users/steamuser");
-    match prefix.trim().to_ascii_lowercase().as_str() {
+    let p = prefix
+        .trim()
+        .trim_end_matches(|c| c == '/' || c == '\\')
+        .to_ascii_lowercase();
+    match p.as_str() {
         "" | "steamuserdata" | "userdata" => Some(userdata_remote.to_path_buf()),
         "%winappdatalocal%" | "winappdatalocal" => Some(steamuser.join("AppData/Local")),
         "%winappdatalocallow%" | "winappdatalocallow" => Some(steamuser.join("AppData/LocalLow")),
@@ -583,7 +602,7 @@ pub fn sync_app(
             mirror_dirs(&gse_remote, &userdata_remote, Some(&tracked_remote));
         }
 
-        let mut cloud_map: BTreeMap<String, (String, u64)> = BTreeMap::new();
+        let mut cloud_map: BTreeMap<String, (String, Vec<u8>, u64)> = BTreeMap::new();
         for file in &changelist.files {
             if file.persist_state != 0 {
                 continue;
@@ -594,9 +613,21 @@ pub fn sync_app(
                 .map(String::as_str)
                 .unwrap_or("");
             if let Some(rel) = safe_relative_path(&file.file_name) {
-                cloud_map.insert(cloud_key(prefix, &rel), (hex_encode(&file.sha_file), file.time_stamp));
+                cloud_map.insert(
+                    cloud_key(prefix, &rel),
+                    (hex_encode(&file.sha_file), file.sha_file.clone(), file.time_stamp),
+                );
             }
         }
+        let cloud_lookup: BTreeMap<String, (String, Vec<u8>, u64)> = cloud_map
+            .iter()
+            .map(|(key, (_sha_hex, sha_bytes, time_stamp))| {
+                (
+                    key.to_ascii_lowercase(),
+                    (key.clone(), sha_bytes.clone(), *time_stamp),
+                )
+            })
+            .collect();
 
         let mut local_candidates: BTreeMap<String, PathBuf> = BTreeMap::new();
         let mut remote_files = Vec::new();
@@ -643,14 +674,16 @@ pub fn sync_app(
                 continue;
             };
             let local_sha_bytes = sha1_bytes(&bytes);
-            let local_sha = hex_encode(&local_sha_bytes);
             let local_mtime = fs::metadata(path).map(|m| file_mtime_secs(&m)).unwrap_or(0);
-            let needs_upload = match cloud_map.get(key) {
+            let matched = cloud_lookup.get(&key.to_ascii_lowercase());
+            let needs_upload = match matched {
                 None => true,
-                Some((cloud_sha, _)) => cloud_sha != &local_sha,
+                Some((_, cloud_sha_bytes, _)) => cloud_sha_bytes != &local_sha_bytes,
             };
             if needs_upload {
-                let cloud_name = key.clone();
+                let cloud_name = matched
+                    .map(|(exact, ..)| exact.clone())
+                    .unwrap_or_else(|| key.clone());
                 to_upload.push((cloud_name, path.clone(), bytes, local_mtime));
             }
         }
@@ -661,8 +694,10 @@ pub fn sync_app(
             if local_candidates.contains_key(key) {
                 continue;
             }
-            if cloud_map.contains_key(key) {
-                to_delete.push(key.clone());
+            if let Some((exact, ..)) = cloud_lookup.get(&key.to_ascii_lowercase()) {
+                if !to_delete.iter().any(|k| k.eq_ignore_ascii_case(exact)) {
+                    to_delete.push(exact.clone());
+                }
             }
         }
 
@@ -766,6 +801,29 @@ mod tests {
         assert_eq!(
             safe_relative_path("saves\\slot1.dat"),
             Some(PathBuf::from("saves/slot1.dat"))
+        );
+    }
+
+    #[test]
+    fn canonicalizes_autocloud_prefix_keys() {
+        assert_eq!(
+            cloud_key("WinAppDataLocalLow", Path::new("SquareEnix\\RomancingSaGa2\\save.dat")),
+            "%WinAppDataLocalLow%/SquareEnix/RomancingSaGa2/save.dat"
+        );
+        assert_eq!(
+            cloud_key("%WinAppDataLocalLow%/", Path::new("SquareEnix/RomancingSaGa2/save.dat")),
+            "%WinAppDataLocalLow%/SquareEnix/RomancingSaGa2/save.dat"
+        );
+    }
+
+    #[test]
+    fn prefix_base_dir_trims_trailing_slashes() {
+        let userdata = Path::new("/steam/userdata/1/42/remote");
+        let install = Path::new("/steam/common/Game");
+        let compat = Path::new("/steam/compatdata/42");
+        assert_eq!(
+            prefix_base_dir("%WinAppDataLocalLow%/", userdata, install, compat),
+            Some(compat.join("pfx/drive_c/users/steamuser/AppData/LocalLow"))
         );
     }
 
