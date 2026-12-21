@@ -40,7 +40,9 @@ object GameSaves {
     fun defaultSteamPrefix(context: Context, game: Library.SteamGame): File? {
         val appId = com.droiddeck.launcher.stores.steam.SteamCloudSync.steamAppIdOf(game) ?: return null
         val steamRoot = SessionPrefs.steamRoot(context, SessionPrefs.activeSteamClientArch(context))
-        return File(steamRoot, "steamapps/compatdata/$appId/pfx")
+        val compatRoot = File(steamRoot, "steamapps/compatdata")
+        val compatDir = com.droiddeck.launcher.stores.steam.SteamCloudSync.resolveCompatDir(context, appId, compatRoot)
+        return File(compatDir, "pfx")
     }
 
     private fun steamUserdataRemote(context: Context, appId: Int): File? {
@@ -59,7 +61,12 @@ object GameSaves {
 
     fun game(context: Context, game: Library.SteamGame): Game {
         val root = if (ubisoft(game)) ubisoftRoot(context, game) else null
-        val prefix = game.protonPrefix ?: defaultSteamPrefix(context, game)
+        val defaultPrefix = defaultSteamPrefix(context, game)
+        val defaultCompat = defaultPrefix?.parentFile
+        val useDefault = defaultCompat != null &&
+            (com.droiddeck.launcher.storage.SteamStorage.isSharedPrefixName(defaultCompat.name) ||
+                File(defaultCompat, ".dd-shared-prefix").isFile)
+        val prefix = if (useDefault) defaultPrefix else (game.protonPrefix ?: defaultPrefix)
         val saves = prefix?.let { p -> if (ubisoft(game)) root?.let { ubisoftSaves(p, it) }.orEmpty() else locate(p, game) }.orEmpty()
         return Game(game, prefix, saves, root)
     }
@@ -232,8 +239,11 @@ object GameSaves {
         val base = (if (scoped != null) File(profile(prefix), scoped) else driveC).canonicalFile
         val remoteTarget = steamAppId?.let { steamUserdataRemote(context, it) }
         val gseRemoteTarget = steamAppId?.let { id ->
-            val nosteamPfx = File(prefix.parentFile?.path + "-nosteam", "pfx")
-            if (nosteamPfx.isDirectory) File(profile(nosteamPfx), "AppData/Roaming/GSE Saves/$id/remote") else null
+            val parent = prefix.parentFile ?: return@let null
+            val shared = com.droiddeck.launcher.storage.SteamStorage.isSharedPrefixName(parent.name) ||
+                File(parent, ".dd-shared-prefix").isFile
+            val gsePfx = if (shared) prefix else File(parent.path + "-nosteam", "pfx")
+            if (gsePfx.isDirectory) File(profile(gsePfx), "AppData/Roaming/GSE Saves/$id/remote") else null
         }
         var written = 0
         ZipInputStream(BufferedInputStream(zip.inputStream())).use { zis ->

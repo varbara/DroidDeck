@@ -1177,7 +1177,10 @@ private fun SteamCloudRows(g: Library.SteamGame, appId: Int, prefix: File?, onSy
                 context, appId, direction, installDirOverride = g.gameFiles, compatDirOverride = compatDir,
             )
             val msg = when {
-                !res.ok -> context.getString(R.string.steam_cloud_failed, res.error.orEmpty())
+                !res.ok -> {
+                    android.util.Log.w("SteamCloud", "manual sync ($direction) for $appId failed: ${res.error.orEmpty()}")
+                    context.getString(R.string.steam_cloud_failed, res.error.orEmpty())
+                }
                 direction == "down" && res.downloaded > 0 -> context.getString(R.string.steam_cloud_downloaded, res.downloaded)
                 direction == "up" && res.uploaded > 0 -> context.getString(R.string.steam_cloud_uploaded, res.uploaded)
                 else -> context.getString(R.string.steam_cloud_up_to_date)

@@ -99,13 +99,13 @@ fn canonical_prefix(prefix: &str) -> String {
     let trimmed = prefix.trim().trim_end_matches(|c| c == '/' || c == '\\');
     match trimmed.to_ascii_lowercase().as_str() {
         "" | "steamuserdata" | "userdata" => String::new(),
-        "winappdatalocal" | "%winappdatalocal%" => "%WinAppDataLocal%".to_string(),
-        "winappdatalocallow" | "%winappdatalocallow%" => "%WinAppDataLocalLow%".to_string(),
-        "winappdataroaming" | "%winappdataroaming%" => "%WinAppDataRoaming%".to_string(),
-        "winmydocuments" | "%winmydocuments%" => "%WinMyDocuments%".to_string(),
-        "winsavedgames" | "%winsavedgames%" => "%WinSavedGames%".to_string(),
-        "gameinstall" | "%gameinstall%" => "%GameInstall%".to_string(),
-        _ => trimmed.to_string(),
+        "winappdatalocal" | "%winappdatalocal%" => "WinAppDataLocal".to_string(),
+        "winappdatalocallow" | "%winappdatalocallow%" => "WinAppDataLocalLow".to_string(),
+        "winappdataroaming" | "%winappdataroaming%" => "WinAppDataRoaming".to_string(),
+        "winmydocuments" | "%winmydocuments%" => "WinMyDocuments".to_string(),
+        "winsavedgames" | "%winsavedgames%" => "WinSavedGames".to_string(),
+        "gameinstall" | "%gameinstall%" => "GameInstall".to_string(),
+        _ => trimmed.trim_matches('%').to_string(),
     }
 }
 
@@ -808,11 +808,11 @@ mod tests {
     fn canonicalizes_autocloud_prefix_keys() {
         assert_eq!(
             cloud_key("WinAppDataLocalLow", Path::new("SquareEnix\\RomancingSaGa2\\save.dat")),
-            "%WinAppDataLocalLow%/SquareEnix/RomancingSaGa2/save.dat"
+            "WinAppDataLocalLow/SquareEnix/RomancingSaGa2/save.dat"
         );
         assert_eq!(
             cloud_key("%WinAppDataLocalLow%/", Path::new("SquareEnix/RomancingSaGa2/save.dat")),
-            "%WinAppDataLocalLow%/SquareEnix/RomancingSaGa2/save.dat"
+            "WinAppDataLocalLow/SquareEnix/RomancingSaGa2/save.dat"
         );
     }
 
