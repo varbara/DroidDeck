@@ -6,11 +6,12 @@ use crate::steam::depot_config::atomic_write_synced;
 use crate::steam::http;
 use crate::steam::vdf::KVNode;
 use crate::steam::pb::ccloud::{
-    CCloudAppFileInfo, CCloudClientBeginFileUploadRequest, CCloudClientBeginFileUploadResponse,
+    CCloudAppFileInfo, CCloudBeginAppUploadBatchRequest, CCloudBeginAppUploadBatchResponse,
+    CCloudClientBeginFileUploadRequest, CCloudClientBeginFileUploadResponse,
     CCloudClientCommitFileUploadRequest, CCloudClientCommitFileUploadResponse,
     CCloudClientDeleteFileRequest, CCloudClientFileDownloadRequest,
-    CCloudClientFileDownloadResponse, CCloudGetAppFileChangelistRequest,
-    CCloudGetAppFileChangelistResponse,
+    CCloudClientFileDownloadResponse, CCloudCompleteAppUploadBatchRequest,
+    CCloudGetAppFileChangelistRequest, CCloudGetAppFileChangelistResponse,
 };
 use crate::steam::session::Session;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
@@ -380,6 +381,7 @@ fn upload_cloud_file(
     cloud_name: &str,
     data: &[u8],
     mtime: u64,
+    batch_id: u64,
 ) -> Result<Vec<u8>, String> {
     let sha = sha1_bytes(data);
     let len = u32::try_from(data.len()).map_err(|_| "cloud_upload: file too large".to_string())?;
@@ -394,7 +396,7 @@ fn upload_cloud_file(
         cell_id: session.cell_id(),
         can_encrypt: false,
         is_shared_file: false,
-        upload_batch_id: now_secs(),
+        upload_batch_id: batch_id,
     }
     .serialize();
     let (eresult, body) = session
@@ -405,6 +407,9 @@ fn upload_cloud_file(
     }
     let begin = CCloudClientBeginFileUploadResponse::deserialize(&body)
         .ok_or_else(|| "cloud_upload_begin: malformed protobuf".to_string())?;
+    if begin.block_requests.is_empty() {
+        return Ok(sha);
+    }
     for block in begin.block_requests {
         let body = if !block.explicit_body_data.is_empty() {
             block.explicit_body_data
@@ -459,6 +464,27 @@ fn upload_cloud_file(
         return Err("cloud_upload_commit: not committed".to_string());
     }
     Ok(sha)
+}
+
+fn complete_upload_batch(
+    session: &Session,
+    app_id: u32,
+    batch_id: u64,
+    batch_eresult: u32,
+) -> Result<(), String> {
+    let req = CCloudCompleteAppUploadBatchRequest {
+        appid: app_id,
+        batch_id,
+        batch_eresult,
+    }
+    .serialize();
+    let (eresult, _) = session
+        .service_call("Cloud.CompleteAppUploadBatchBlocking#1", req)
+        .ok_or_else(|| "cloud_upload_batch_complete: no response".to_string())?;
+    if eresult != 1 {
+        return Err(format!("cloud_upload_batch_complete: eresult {eresult}"));
+    }
+    Ok(())
 }
 
 pub fn sync_app(
@@ -611,6 +637,7 @@ pub fn sync_app(
             }
         }
 
+        let mut to_upload: Vec<(String, PathBuf, Vec<u8>, u64)> = Vec::new();
         for (key, path) in &local_candidates {
             let Ok(bytes) = fs::read(path) else {
                 continue;
@@ -623,37 +650,92 @@ pub fn sync_app(
                 Some((cloud_sha, _)) => cloud_sha != &local_sha,
             };
             if needs_upload {
-                let cloud_name = key.split_once('/').filter(|(p, _)| p.starts_with('%')).map(|(_, r)| r).unwrap_or(key.as_str());
-                let uploaded_sha = upload_cloud_file(session, app_id, cloud_name, &bytes, local_mtime)?;
-                state.files.insert(
-                    key.clone(),
-                    TrackedFile {
-                        sha1: hex_encode(&uploaded_sha),
-                        mtime: local_mtime,
-                        size: bytes.len() as u64,
-                    },
-                );
-                report.uploaded += 1;
+                let cloud_name = key.clone();
+                to_upload.push((cloud_name, path.clone(), bytes, local_mtime));
             }
         }
 
         let prev_keys: Vec<String> = state.files.keys().cloned().collect();
-        for key in prev_keys {
-            if local_candidates.contains_key(&key) {
+        let mut to_delete: Vec<String> = Vec::new();
+        for key in &prev_keys {
+            if local_candidates.contains_key(key) {
                 continue;
             }
-            if cloud_map.contains_key(&key) {
-                let cloud_name = key.split_once('/').filter(|(p, _)| p.starts_with('%')).map(|(_, r)| r).unwrap_or(key.as_str());
-                let req = CCloudClientDeleteFileRequest {
-                    appid: app_id,
-                    filename: cloud_name.to_string(),
+            if cloud_map.contains_key(key) {
+                to_delete.push(key.clone());
+            }
+        }
+
+        if !to_upload.is_empty() || !to_delete.is_empty() {
+            let begin_req = CCloudBeginAppUploadBatchRequest {
+                appid: app_id,
+                machine_name: "DroidDeck".to_string(),
+                files_to_upload: to_upload.iter().map(|(name, ..)| name.clone()).collect(),
+                files_to_delete: to_delete.clone(),
+                client_id: session.steam_id,
+                app_build_id: 0,
+            }
+            .serialize();
+            let (eresult, body) = session
+                .service_call("Cloud.BeginAppUploadBatch#1", begin_req)
+                .ok_or_else(|| "cloud_upload_batch_begin: no response".to_string())?;
+            if eresult != 1 {
+                return Err(format!("cloud_upload_batch_begin: eresult {eresult}"));
+            }
+            let batch = CCloudBeginAppUploadBatchResponse::deserialize(&body)
+                .ok_or_else(|| "cloud_upload_batch_begin: malformed protobuf".to_string())?;
+            let batch_id = batch.batch_id;
+
+            let batch_result: Result<(), String> = (|| {
+                for (cloud_name, local_path, data, mtime) in &to_upload {
+                    let uploaded_sha =
+                        upload_cloud_file(session, app_id, cloud_name, data, *mtime, batch_id)?;
+                    let key = local_candidates
+                        .iter()
+                        .find(|(_, p)| p.as_path() == local_path.as_path())
+                        .map(|(k, _)| k.clone())
+                        .ok_or_else(|| "cloud_upload: missing state key".to_string())?;
+                    state.files.insert(
+                        key,
+                        TrackedFile {
+                            sha1: hex_encode(&uploaded_sha),
+                            mtime: *mtime,
+                            size: data.len() as u64,
+                        },
+                    );
+                    report.uploaded += 1;
                 }
-                .serialize();
-                if let Some((1, _)) = session.service_call("Cloud.ClientDeleteFile#1", req) {
+                for cloud_name in &to_delete {
+                    let req = CCloudClientDeleteFileRequest {
+                        appid: app_id,
+                        filename: cloud_name.clone(),
+                    }
+                    .serialize();
+                    let (eresult, _) = session
+                        .service_call("Cloud.ClientDeleteFile#1", req)
+                        .ok_or_else(|| "cloud_delete: no response".to_string())?;
+                    if eresult != 1 {
+                        return Err(format!("cloud_delete: eresult {eresult}"));
+                    }
                     report.deleted += 1;
                 }
+                Ok(())
+            })();
+
+            let batch_eresult = if batch_result.is_ok() { 1 } else { 2 };
+            let complete_result = complete_upload_batch(session, app_id, batch_id, batch_eresult);
+            batch_result?;
+            complete_result?;
+
+            if batch.app_change_number > state.change_number {
+                state.change_number = batch.app_change_number;
             }
-            state.files.remove(&key);
+        }
+
+        for key in &prev_keys {
+            if !local_candidates.contains_key(key) {
+                state.files.remove(key);
+            }
         }
 
         save_state(compat_dir, &state);

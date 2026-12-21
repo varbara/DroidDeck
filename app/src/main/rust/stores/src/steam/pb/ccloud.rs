@@ -37,6 +37,133 @@ impl CCloudGetAppFileChangelistRequest {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CCloudBeginAppUploadBatchRequest {
+    pub appid: u32,
+    pub machine_name: String,
+    pub files_to_upload: Vec<String>,
+    pub files_to_delete: Vec<String>,
+    pub client_id: u64,
+    pub app_build_id: u64,
+}
+
+impl CCloudBeginAppUploadBatchRequest {
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut w = Writer::new(&mut out);
+        w.uint32_field(1, self.appid);
+        w.string_field(2, &self.machine_name);
+        for file in &self.files_to_upload {
+            w.string_field(3, file);
+        }
+        for file in &self.files_to_delete {
+            w.string_field(4, file);
+        }
+        w.uint64_field(5, self.client_id);
+        w.uint64_field(6, self.app_build_id);
+        out
+    }
+
+    pub fn deserialize(body: &[u8]) -> Option<Self> {
+        let mut reader = Reader::new(body);
+        let mut msg = Self::default();
+        while !reader.eof() {
+            let Some(tag) = reader.next_tag() else {
+                return reader.ok().then_some(msg);
+            };
+            match tag.field_number {
+                1 => msg.appid = reader.u32()?,
+                2 => msg.machine_name = reader.string()?,
+                3 => msg.files_to_upload.push(reader.string()?),
+                4 => msg.files_to_delete.push(reader.string()?),
+                5 => msg.client_id = reader.u64()?,
+                6 => msg.app_build_id = reader.u64()?,
+                _ => {
+                    if !reader.skip(tag.wire_type) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(msg)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CCloudBeginAppUploadBatchResponse {
+    pub batch_id: u64,
+    pub app_change_number: u64,
+}
+
+impl CCloudBeginAppUploadBatchResponse {
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut w = Writer::new(&mut out);
+        w.uint64_field(1, self.batch_id);
+        w.uint64_field(4, self.app_change_number);
+        out
+    }
+
+    pub fn deserialize(body: &[u8]) -> Option<Self> {
+        let mut reader = Reader::new(body);
+        let mut msg = Self::default();
+        while !reader.eof() {
+            let Some(tag) = reader.next_tag() else {
+                return reader.ok().then_some(msg);
+            };
+            match tag.field_number {
+                1 => msg.batch_id = reader.u64()?,
+                4 => msg.app_change_number = reader.u64()?,
+                _ => {
+                    if !reader.skip(tag.wire_type) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(msg)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CCloudCompleteAppUploadBatchRequest {
+    pub appid: u32,
+    pub batch_id: u64,
+    pub batch_eresult: u32,
+}
+
+impl CCloudCompleteAppUploadBatchRequest {
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut w = Writer::new(&mut out);
+        w.uint32_field(1, self.appid);
+        w.uint64_field(2, self.batch_id);
+        w.uint32_field(3, self.batch_eresult);
+        out
+    }
+
+    pub fn deserialize(body: &[u8]) -> Option<Self> {
+        let mut reader = Reader::new(body);
+        let mut msg = Self::default();
+        while !reader.eof() {
+            let Some(tag) = reader.next_tag() else {
+                return reader.ok().then_some(msg);
+            };
+            match tag.field_number {
+                1 => msg.appid = reader.u32()?,
+                2 => msg.batch_id = reader.u64()?,
+                3 => msg.batch_eresult = reader.u32()?,
+                _ => {
+                    if !reader.skip(tag.wire_type) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(msg)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CCloudAppFileInfo {
     pub file_name: String,
     pub sha_file: Vec<u8>,
@@ -709,6 +836,51 @@ mod tests {
         assert_eq!(parsed.block_length, 1024);
         assert_eq!(parsed.explicit_body_data, vec![1, 2, 3, 4]);
         assert!(parsed.may_parallelize);
+    }
+
+    #[test]
+    fn upload_batch_messages_roundtrip_and_decode_wire_fields() {
+        let begin_request = CCloudBeginAppUploadBatchRequest {
+            appid: 480,
+            machine_name: "DroidDeck".to_string(),
+            files_to_upload: vec!["remote/save.dat".to_string(), "remote/config.ini".to_string()],
+            files_to_delete: vec!["remote/old.dat".to_string()],
+            client_id: 76561198000000000,
+            app_build_id: 1234,
+        };
+        assert_eq!(
+            CCloudBeginAppUploadBatchRequest::deserialize(&begin_request.serialize()).unwrap(),
+            begin_request
+        );
+
+        let complete_request = CCloudCompleteAppUploadBatchRequest {
+            appid: 480,
+            batch_id: 987654321,
+            batch_eresult: 1,
+        };
+        assert_eq!(
+            CCloudCompleteAppUploadBatchRequest::deserialize(&complete_request.serialize()).unwrap(),
+            complete_request
+        );
+
+        let response = CCloudBeginAppUploadBatchResponse {
+            batch_id: 0x1234_5678_9abc,
+            app_change_number: 42,
+        };
+        assert_eq!(
+            CCloudBeginAppUploadBatchResponse::deserialize(&response.serialize()).unwrap(),
+            response
+        );
+
+        let mut raw = Vec::new();
+        {
+            let mut w = Writer::new(&mut raw);
+            w.uint64_field(1, 987654321);
+            w.uint64_field(4, 777);
+        }
+        let parsed = CCloudBeginAppUploadBatchResponse::deserialize(&raw).unwrap();
+        assert_eq!(parsed.batch_id, 987654321);
+        assert_eq!(parsed.app_change_number, 777);
     }
 
     #[test]
