@@ -74,6 +74,37 @@ object GameSaves {
     fun saves(context: Context, prefix: File, game: Library.SteamGame): List<SaveDir> =
         if (ubisoft(game)) ubisoftRoot(context, game)?.let { ubisoftSaves(prefix, it) }.orEmpty() else locate(prefix, game)
 
+    fun deleteGameSaves(context: Context, game: Game): Int {
+        var deleted = 0
+        val prefix = game.prefix
+        if (prefix != null) {
+            val userRoot = profile(prefix).canonicalFile
+            for (save in game.saves) {
+                val target = File(userRoot, save.relPath).canonicalFile
+                if (target.path.startsWith(userRoot.path + File.separator) && target.exists()) {
+                    if (com.droiddeck.launcher.files.FileOps.delete(target)) deleted++
+                }
+            }
+        }
+        val steamAppId = com.droiddeck.launcher.stores.steam.SteamCloudSync.steamAppIdOf(game.game)
+        if (steamAppId != null) {
+            steamUserdataRemote(context, steamAppId)?.takeIf { it.exists() }?.let { remote ->
+                if (com.droiddeck.launcher.files.FileOps.delete(remote)) deleted++
+            }
+            if (prefix != null) {
+                val gseRemote = File(profile(prefix), "AppData/Roaming/GSE Saves/$steamAppId/remote")
+                if (gseRemote.exists() && com.droiddeck.launcher.files.FileOps.delete(gseRemote)) deleted++
+                val parent = prefix.parentFile
+                if (parent != null && !com.droiddeck.launcher.storage.SteamStorage.isSharedPrefixName(parent.name) &&
+                    !File(parent, ".dd-shared-prefix").isFile) {
+                    val nosteamGse = File(File(parent.path + "-nosteam", "pfx"), "drive_c/users/$USER/AppData/Roaming/GSE Saves/$steamAppId/remote")
+                    if (nosteamGse.exists() && com.droiddeck.launcher.files.FileOps.delete(nosteamGse)) deleted++
+                }
+            }
+        }
+        return deleted
+    }
+
     private fun ubisoftRoot(context: Context, game: Library.SteamGame): String? {
         val product = game.gameFiles?.let { com.droiddeck.launcher.stores.StoreGameSidecar.read(it) }?.extra?.get("productId")?.toLongOrNull() ?: return null
         val user = com.droiddeck.launcher.stores.ubisoft.UbisoftAuth.load(context)?.userId

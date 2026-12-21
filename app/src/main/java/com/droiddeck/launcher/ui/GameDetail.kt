@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Delete
@@ -1115,8 +1116,16 @@ private fun ShortcutFields(game: Library.SteamGame, folder: File) {
 @Composable
 private fun SavesTab(g: Library.SteamGame, prefix: File?, a: FrontEndActions) {
     val context = LocalContext.current.applicationContext
-    val effectivePrefix = prefix ?: remember(g.gameId) { GameSaves.defaultSteamPrefix(context, g) }
+    val effectivePrefix = remember(g.gameId, prefix) {
+        val def = GameSaves.defaultSteamPrefix(context, g)
+        val defCompat = def?.parentFile
+        val isShared = defCompat != null &&
+            (com.droiddeck.launcher.storage.SteamStorage.isSharedPrefixName(defCompat.name) ||
+                File(defCompat, ".dd-shared-prefix").isFile)
+        if (isShared) def else (prefix ?: def)
+    }
     var synced by remember(g.gameId) { mutableStateOf(0) }
+    var confirmDelete by remember(g.gameId) { mutableStateOf(false) }
     val saves by produceState<List<GameSaves.SaveDir>?>(null, g.gameId, effectivePrefix, synced) {
         value = if (effectivePrefix == null) emptyList()
         else withContext(Dispatchers.IO) { runCatching { GameSaves.saves(context, effectivePrefix, g) }.getOrDefault(emptyList()) }
@@ -1159,7 +1168,39 @@ private fun SavesTab(g: Library.SteamGame, prefix: File?, a: FrontEndActions) {
                     a.onBrowseFiles(File(effectivePrefix, "drive_c/users/steamuser/" + d.relPath))
                 }
             }
+            if (!found.isNullOrEmpty() || steamAppId != null) {
+                MenuItem(
+                    stringResource(R.string.saves_delete_game),
+                    checked = false,
+                    detail = stringResource(R.string.saves_delete_game_detail),
+                ) { confirmDelete = true }
+            }
         }
+    }
+    if (confirmDelete) {
+        GlideAlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.saves_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.saves_delete_confirm_body, g.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    val info = GameSaves.Game(g, effectivePrefix, found.orEmpty())
+                    Thread({
+                        val removed = runCatching { GameSaves.deleteGameSaves(context, info) }.getOrDefault(0)
+                        val msg = if (removed > 0) context.getString(R.string.saves_deleted, g.name)
+                            else context.getString(R.string.saves_delete_none, g.name)
+                        StoresState.post {
+                            synced++
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }, "game-saves-delete").start()
+                }) { Text(stringResource(R.string.saves_delete_confirm_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
     }
 }
 

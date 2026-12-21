@@ -2984,6 +2984,13 @@
     <string name="saves_not_launched">%1$s has not been launched yet</string>
     <string name="saves_none_found">No save files found for %1$s</string>
     <string name="saves_not_save_zip">%1$s has no drive_c folder, so it isn\'t a GameHub or Winlator save zip</string>
+    <string name="saves_delete_game">Delete this game\'s saves…</string>
+    <string name="saves_delete_game_detail">Remove local save files for this game only</string>
+    <string name="saves_delete_confirm_title">Delete saves?</string>
+    <string name="saves_delete_confirm_body">Delete local save files for %1$s? Other games in the shared prefix will not be affected.</string>
+    <string name="saves_delete_confirm_action">Delete</string>
+    <string name="saves_deleted">Deleted local saves for %1$s</string>
+    <string name="saves_delete_none">No local saves found to delete for %1$s</string>
     <string name="gstore_cannot_create">cannot create folders in %1$s</string>
     <string name="gstore_cannot_write">cannot write in %1$s</string>
     <string name="gstore_cannot_write_detail">cannot write in %1$s (%2$s)</string>

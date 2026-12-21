@@ -385,16 +385,24 @@ internal object SteamStore {
             .onFailure { Log.w(TAG, "Steam uninstall profile reset failed for $scope: ${it.message}") }
         runCatching { com.droiddeck.launcher.gpu.FrameGen.clearGame(context, scope) }
         runCatching {
-            val nosteamDirs = buildList {
-                add(File(SteamClient.root(context, SteamClient.activeArch(context)), "steamapps/compatdata/$appId-nosteam"))
-                SteamClient.libraries(context).forEach { lib ->
-                    add(File(lib.host, "steamapps/compatdata/$appId-nosteam"))
+            val prefixDirs = buildList {
+                val roots = buildList {
+                    add(SteamClient.root(context, SteamClient.activeArch(context)))
+                    SteamClient.libraries(context).forEach { lib -> add(lib.host) }
+                }.distinctBy { it.absolutePath }
+                for (root in roots) {
+                    add(File(root, "steamapps/compatdata/$appId"))
+                    add(File(root, "steamapps/compatdata/$appId-nosteam"))
                 }
             }
-            for (dir in nosteamDirs.distinctBy { it.absolutePath }) {
-                if (dir.exists()) deleteWithoutFollowingSymlinks(dir)
+            for (dir in prefixDirs.distinctBy { it.absolutePath }) {
+                if (dir.exists() &&
+                    !com.droiddeck.launcher.storage.SteamStorage.isSharedPrefixName(dir.name) &&
+                    !File(dir, ".dd-shared-prefix").exists()) {
+                    deleteWithoutFollowingSymlinks(dir)
+                }
             }
-        }.onFailure { Log.w(TAG, "Steam uninstall nosteam cleanup failed for $appId: ${it.message}") }
+        }.onFailure { Log.w(TAG, "Steam uninstall prefix cleanup failed for $appId: ${it.message}") }
     }
 
     private fun deleteWithoutFollowingSymlinks(file: File) {

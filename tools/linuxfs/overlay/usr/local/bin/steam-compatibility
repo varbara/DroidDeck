@@ -264,8 +264,8 @@ dd_shared_prefix() {
   [[ "$appid" =~ ^[0-9]{1,10}$ ]] || return 0
   [ "$appid" != "0" ] || return 0
   tool=${base##*/}
-  shared=$(DD_SP_APPID="$appid" DD_SP_DATA="$data" DD_SP_TOOL="$tool" python3 - <<'PY' || true
-import json, os, re, shutil, sys
+  DD_SP_APPID="$appid" DD_SP_DATA="$data" DD_SP_TOOL="$tool" python3 - <<'PY' || true
+import filecmp, json, os, re, shutil, sys
 appid = os.environ.get("DD_SP_APPID", "")
 data = os.environ.get("DD_SP_DATA", "")
 tool = os.environ.get("DD_SP_TOOL", "")
@@ -309,87 +309,126 @@ try:
         json.dump({"tool": tool}, f)
 except OSError:
     sys.exit(0)
+save_subdirs = ("Documents", "Saved Games", "AppData/Local", "AppData/LocalLow", "AppData/Roaming")
 old_pfx = os.path.join(data, "pfx")
-if os.path.isdir(old_pfx):
-    shared_pfx = os.path.join(shared, "pfx")
-    user_root = os.path.join("drive_c", "users", "steamuser")
-    for subdir in ("Documents", "Saved Games", "AppData/Local", "AppData/LocalLow", "AppData/Roaming"):
-        shared_save = os.path.join(shared_pfx, user_root, subdir)
-        old_save = os.path.join(old_pfx, user_root, subdir)
-        try:
-            os.makedirs(shared_save, exist_ok=True)
-        except OSError:
-            continue
-        if os.path.islink(old_save) and os.path.realpath(old_save) == os.path.realpath(shared_save):
-            continue
-        if os.path.isdir(old_save) and not os.path.islink(old_save):
-            failed = []
-            for dirpath, dirnames, filenames in os.walk(old_save, onerror=failed.append):
-                relative = os.path.relpath(dirpath, old_save)
-                destination_dir = shared_save if relative == "." else os.path.join(shared_save, relative)
+shared_pfx = os.path.join(shared, "pfx")
+user_root = os.path.join("drive_c", "users", "steamuser")
+for subdir in save_subdirs:
+    shared_save = os.path.join(shared_pfx, user_root, subdir)
+    old_save = os.path.join(old_pfx, user_root, subdir)
+    try:
+        os.makedirs(shared_save, exist_ok=True)
+    except OSError:
+        continue
+    if os.path.islink(old_save) and os.path.realpath(old_save) == os.path.realpath(shared_save):
+        continue
+    if os.path.isdir(old_save) and not os.path.islink(old_save):
+        failed = []
+        for dirpath, dirnames, filenames in os.walk(old_save, onerror=failed.append):
+            relative = os.path.relpath(dirpath, old_save)
+            destination_dir = shared_save if relative == "." else os.path.join(shared_save, relative)
+            try:
+                os.makedirs(destination_dir, exist_ok=True)
+            except OSError as exc:
+                failed.append(exc)
+                continue
+            for name in filenames:
+                source = os.path.join(dirpath, name)
+                destination = os.path.join(destination_dir, name)
                 try:
-                    os.makedirs(destination_dir, exist_ok=True)
+                    if os.path.exists(destination) and os.stat(source).st_mtime <= os.stat(destination).st_mtime:
+                        continue
+                    shutil.copy2(source, destination)
                 except OSError as exc:
                     failed.append(exc)
                     continue
-                for name in filenames:
-                    source = os.path.join(dirpath, name)
-                    destination = os.path.join(destination_dir, name)
-                    try:
-                        if os.path.exists(destination) and os.stat(source).st_mtime <= os.stat(destination).st_mtime:
-                            continue
-                        shutil.copy2(source, destination)
-                    except OSError as exc:
-                        failed.append(exc)
-                        continue
-            if not failed:
+        if not failed:
+            try:
+                shutil.rmtree(old_save)
+                os.symlink(shared_save, old_save)
+            except OSError:
+                pass
+    elif os.path.islink(old_save):
+        source = os.path.realpath(old_save)
+        if os.path.isdir(source) and source != os.path.realpath(shared_save):
+            for dirpath, dirnames, filenames in os.walk(source):
+                relative = os.path.relpath(dirpath, source)
+                destination_dir = shared_save if relative == "." else os.path.join(shared_save, relative)
                 try:
-                    shutil.rmtree(old_save)
-                    os.symlink(shared_save, old_save)
+                    os.makedirs(destination_dir, exist_ok=True)
+                except OSError:
+                    continue
+                for name in filenames:
+                    source_file = os.path.join(dirpath, name)
+                    destination_file = os.path.join(destination_dir, name)
+                    try:
+                        if not os.path.isfile(source_file):
+                            continue
+                        if (os.path.exists(destination_file) and
+                                os.stat(source_file).st_mtime <= os.stat(destination_file).st_mtime):
+                            continue
+                        shutil.copy2(source_file, destination_file)
+                    except OSError:
+                        continue
+        try:
+            os.unlink(old_save)
+            os.symlink(shared_save, old_save)
+        except OSError:
+            pass
+    else:
+        try:
+            os.makedirs(os.path.dirname(old_save), exist_ok=True)
+            os.symlink(shared_save, old_save)
+        except OSError:
+            pass
+hl_marker = os.path.join(data, ".dd-shared-hl-v1")
+old_drive = os.path.join(old_pfx, "drive_c")
+shared_drive = os.path.join(shared_pfx, "drive_c")
+if not os.path.exists(hl_marker) and os.path.isdir(old_drive) and os.path.isdir(shared_drive):
+    skip_dirs = {os.path.normpath(os.path.join("users", "steamuser", s)) for s in save_subdirs}
+    skip_dirs.update({os.path.normpath("Program Files (x86)/Steam"), os.path.normpath("Program Files/Steam")})
+    mutable_ext = (".reg", ".log", ".ini", ".tmp", ".lock", ".vdf", ".acf")
+    for dirpath, dirnames, filenames in os.walk(old_drive):
+        rel_dir = os.path.relpath(dirpath, old_drive)
+        kept = []
+        for d in dirnames:
+            full = os.path.join(dirpath, d)
+            rel = os.path.normpath(d if rel_dir == "." else os.path.join(rel_dir, d))
+            if rel in skip_dirs or os.path.islink(full):
+                continue
+            kept.append(d)
+        dirnames[:] = kept
+        for name in filenames:
+            if name.lower().endswith(mutable_ext):
+                continue
+            dst = os.path.join(dirpath, name)
+            if os.path.islink(dst):
+                continue
+            rel = os.path.normpath(name if rel_dir == "." else os.path.join(rel_dir, name))
+            src = os.path.join(shared_drive, rel)
+            if os.path.islink(src) or not os.path.isfile(src):
+                continue
+            try:
+                ss = os.stat(src)
+                ds = os.lstat(dst)
+                if ss.st_dev != ds.st_dev or ss.st_ino == ds.st_ino or ds.st_size <= 0 or ss.st_size != ds.st_size:
+                    continue
+                if not filecmp.cmp(src, dst, shallow=False):
+                    continue
+                tmp = dst + ".dd-hl-tmp"
+                os.link(src, tmp)
+                os.replace(tmp, dst)
+            except OSError:
+                try:
+                    os.unlink(dst + ".dd-hl-tmp")
                 except OSError:
                     pass
-        elif os.path.islink(old_save):
-            source = os.path.realpath(old_save)
-            if os.path.isdir(source) and source != os.path.realpath(shared_save):
-                failed = []
-                for dirpath, dirnames, filenames in os.walk(source, onerror=failed.append):
-                    relative = os.path.relpath(dirpath, source)
-                    destination_dir = shared_save if relative == "." else os.path.join(shared_save, relative)
-                    try:
-                        os.makedirs(destination_dir, exist_ok=True)
-                    except OSError as exc:
-                        failed.append(exc)
-                        continue
-                    for name in filenames:
-                        source_file = os.path.join(dirpath, name)
-                        destination_file = os.path.join(destination_dir, name)
-                        try:
-                            if not os.path.isfile(source_file):
-                                continue
-                            if (os.path.exists(destination_file) and
-                                    os.stat(source_file).st_mtime <= os.stat(destination_file).st_mtime):
-                                continue
-                            shutil.copy2(source_file, destination_file)
-                        except OSError as exc:
-                            failed.append(exc)
-                            continue
-            try:
-                os.unlink(old_save)
-                os.symlink(shared_save, old_save)
-            except OSError:
-                pass
-        else:
-            try:
-                os.makedirs(os.path.dirname(old_save), exist_ok=True)
-                os.symlink(shared_save, old_save)
-            except OSError:
-                pass
-print(shared)
+    try:
+        with open(hl_marker, "w", encoding="utf-8") as f:
+            f.write("1\n")
+    except OSError:
+        pass
 PY
-)
-  [ -n "$shared" ] || return 0
-  export DD_REAL_APP_ID="$appid"
-  export STEAM_COMPAT_DATA_PATH="$shared"
 }
 """
 
@@ -684,7 +723,7 @@ for name in %s; do
 done
 if [ -n "$depot" ]; then
   dd_anticheat "$@"
-  dd_shared_prefix "$depot"
+  dd_shared_prefix "$(dirname "$0")"
   dd_components "$depot"
   dd_directaudio "$depot" "$@"
   dd_game_cpus
