@@ -406,11 +406,16 @@ fn upload_cloud_file(
     let begin = CCloudClientBeginFileUploadResponse::deserialize(&body)
         .ok_or_else(|| "cloud_upload_begin: malformed protobuf".to_string())?;
     for block in begin.block_requests {
-        let start = block.block_offset as usize;
-        let end = start.saturating_add(block.block_length as usize);
-        if end > data.len() {
-            return Err("cloud_upload: invalid block range".to_string());
-        }
+        let body = if !block.explicit_body_data.is_empty() {
+            block.explicit_body_data
+        } else {
+            let start = block.block_offset as usize;
+            let end = start.saturating_add(block.block_length as usize);
+            if end > data.len() {
+                return Err("cloud_upload: invalid block range".to_string());
+            }
+            data[start..end].to_vec()
+        };
         let scheme = if block.use_https { "https" } else { "http" };
         let url = format!("{scheme}://{}{}", block.url_host, block.url_path);
         let method = match block.http_method {
@@ -427,7 +432,7 @@ fn upload_cloud_file(
             method,
             &url,
             &headers,
-            Some(data[start..end].to_vec()),
+            Some(body),
             CLOUD_TIMEOUT,
             &session.ca_bundle_path,
         )?;

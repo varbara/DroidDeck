@@ -317,10 +317,10 @@ impl CCloudClientBeginFileUploadRequest {
         w.uint64_field(5, self.time_stamp);
         w.string_field(6, &self.filename);
         w.uint32_field(7, self.platforms_to_sync);
-        w.uint32_field(8, self.cell_id);
-        w.bool_field(9, self.can_encrypt);
-        w.bool_field(10, self.is_shared_file);
-        w.uint64_field(11, self.upload_batch_id);
+        w.uint32_field(9, self.cell_id);
+        w.bool_field(10, self.can_encrypt);
+        w.bool_field(11, self.is_shared_file);
+        w.uint64_field(13, self.upload_batch_id);
         out
     }
 
@@ -339,10 +339,10 @@ impl CCloudClientBeginFileUploadRequest {
                 5 => msg.time_stamp = reader.u64()?,
                 6 => msg.filename = reader.string()?,
                 7 => msg.platforms_to_sync = reader.u32()?,
-                8 => msg.cell_id = reader.u32()?,
-                9 => msg.can_encrypt = reader.boolean()?,
-                10 => msg.is_shared_file = reader.boolean()?,
-                11 => msg.upload_batch_id = reader.u64()?,
+                9 => msg.cell_id = reader.u32()?,
+                10 => msg.can_encrypt = reader.boolean()?,
+                11 => msg.is_shared_file = reader.boolean()?,
+                13 => msg.upload_batch_id = reader.u64()?,
                 _ => {
                     if !reader.skip(tag.wire_type) {
                         return None;
@@ -356,28 +356,32 @@ impl CCloudClientBeginFileUploadRequest {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CCloudUploadBlockRequest {
-    pub block_offset: u32,
-    pub block_length: u32,
-    pub request_headers: Vec<CCloudHttpHeader>,
     pub url_host: String,
     pub url_path: String,
     pub use_https: bool,
     pub http_method: u32,
+    pub request_headers: Vec<CCloudHttpHeader>,
+    pub block_offset: u64,
+    pub block_length: u32,
+    pub explicit_body_data: Vec<u8>,
+    pub may_parallelize: bool,
 }
 
 impl CCloudUploadBlockRequest {
     pub fn serialize(&self) -> Vec<u8> {
         let mut out = Vec::new();
         let mut w = Writer::new(&mut out);
-        w.uint32_field(1, self.block_offset);
-        w.uint32_field(2, self.block_length);
+        w.string_field(1, &self.url_host);
+        w.string_field(2, &self.url_path);
+        w.bool_field(3, self.use_https);
+        w.uint32_field(4, self.http_method);
         for header in &self.request_headers {
-            w.submessage_field(3, &header.serialize());
+            w.submessage_field(5, &header.serialize());
         }
-        w.string_field(4, &self.url_host);
-        w.string_field(5, &self.url_path);
-        w.bool_field(6, self.use_https);
-        w.uint32_field(7, self.http_method);
+        w.uint64_field(6, self.block_offset);
+        w.uint32_field(7, self.block_length);
+        w.bytes_field(8, &self.explicit_body_data);
+        w.bool_field(9, self.may_parallelize);
         out
     }
 
@@ -389,15 +393,17 @@ impl CCloudUploadBlockRequest {
                 return reader.ok().then_some(msg);
             };
             match tag.field_number {
-                1 => msg.block_offset = reader.u32()?,
-                2 => msg.block_length = reader.u32()?,
-                3 => msg
+                1 => msg.url_host = reader.string()?,
+                2 => msg.url_path = reader.string()?,
+                3 => msg.use_https = reader.boolean()?,
+                4 => msg.http_method = reader.u32()?,
+                5 => msg
                     .request_headers
                     .push(CCloudHttpHeader::deserialize(reader.bytes()?)?),
-                4 => msg.url_host = reader.string()?,
-                5 => msg.url_path = reader.string()?,
-                6 => msg.use_https = reader.boolean()?,
-                7 => msg.http_method = reader.u32()?,
+                6 => msg.block_offset = reader.u64()?,
+                7 => msg.block_length = reader.u32()?,
+                8 => msg.explicit_body_data = reader.bytes()?.to_vec(),
+                9 => msg.may_parallelize = reader.boolean()?,
                 _ => {
                     if !reader.skip(tag.wire_type) {
                         return None;
@@ -644,16 +650,18 @@ mod tests {
         let response = CCloudClientBeginFileUploadResponse {
             encrypt_file: true,
             block_requests: vec![CCloudUploadBlockRequest {
-                block_offset: 0,
-                block_length: 4096,
-                request_headers: vec![CCloudHttpHeader {
-                    name: "x-goog-hash".to_string(),
-                    value: "crc32c=abc".to_string(),
-                }],
                 url_host: "upload.example".to_string(),
                 url_path: "/block".to_string(),
                 use_https: true,
                 http_method: 2,
+                request_headers: vec![CCloudHttpHeader {
+                    name: "x-goog-hash".to_string(),
+                    value: "crc32c=abc".to_string(),
+                }],
+                block_offset: 4096,
+                block_length: 1024,
+                explicit_body_data: vec![1, 2, 3, 4],
+                may_parallelize: true,
             }],
         };
         assert_eq!(
@@ -671,6 +679,36 @@ mod tests {
             CCloudClientCommitFileUploadRequest::deserialize(&commit.serialize()).unwrap(),
             commit
         );
+    }
+
+    #[test]
+    fn upload_block_request_decodes_valve_wire_layout() {
+        let mut raw = Vec::new();
+        {
+            let mut w = Writer::new(&mut raw);
+            w.string_field(1, "upload.example");
+            w.string_field(2, "/block");
+            w.bool_field(3, true);
+            w.uint32_field(4, 2);
+            w.submessage_field(5, &CCloudHttpHeader {
+                name: "x-goog-hash".to_string(),
+                value: "crc32c=abc".to_string(),
+            }.serialize());
+            w.uint64_field(6, 4096);
+            w.uint32_field(7, 1024);
+            w.bytes_field(8, &[1, 2, 3, 4]);
+            w.bool_field(9, true);
+        }
+        let parsed = CCloudUploadBlockRequest::deserialize(&raw).unwrap();
+        assert_eq!(parsed.url_host, "upload.example");
+        assert_eq!(parsed.url_path, "/block");
+        assert!(parsed.use_https);
+        assert_eq!(parsed.http_method, 2);
+        assert_eq!(parsed.request_headers.len(), 1);
+        assert_eq!(parsed.block_offset, 4096);
+        assert_eq!(parsed.block_length, 1024);
+        assert_eq!(parsed.explicit_body_data, vec![1, 2, 3, 4]);
+        assert!(parsed.may_parallelize);
     }
 
     #[test]
