@@ -30,6 +30,13 @@ object LowSpecPreset {
                 "d3d9.samplerAnisotropy = 0; d3d11.samplerAnisotropy = 0"
     }
 
+    fun recommendedResolution(mode: Mode): GameResolution.Fixed? = when (mode) {
+        Mode.OFF -> null
+        Mode.BALANCED -> GameResolution.Fixed(1280, 720)
+        Mode.LOW -> GameResolution.Fixed(960, 540)
+        Mode.ULTRA -> GameResolution.Fixed(800, 450)
+    }
+
     fun mergeDxvk(base: String, preset: Mode): String {
         if (preset == Mode.OFF) return base
         val options = dxvkOptions(preset)

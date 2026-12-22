@@ -48,7 +48,10 @@ object NoSteamLaunch {
         }?.let { settingsId(it).toString() }
 
     fun resolution(config: GameEnvironment.Config, scope: String?, output: Pair<Int, Int>): Pair<Int, Int>? {
-        val choice = scope?.let { GameEnvironment.gameResolution(config, it) } ?: return null
+        val s = scope ?: return null
+        val choice = GameEnvironment.gameResolution(config, s)
+            ?: com.droiddeck.launcher.core.LowSpecPreset.recommendedResolution(GameEnvironment.gameLowSpecPreset(config, s))
+            ?: return null
         return com.droiddeck.launcher.core.GameResolution.resolve(choice, output)
     }
 

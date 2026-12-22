@@ -533,10 +533,10 @@
     <string name="game_low_spec_balanced">สมดุล</string>
     <string name="game_low_spec_low">สเปกต่ำ</string>
     <string name="game_low_spec_ultra">ต่ำพิเศษ</string>
-    <string name="game_low_spec_off_detail">ไม่มีการตั้งค่า DXVK เพิ่มเติม</string>
-    <string name="game_low_spec_balanced_detail">mip-skip LOD bias เล็กน้อย และคอมไพเลอร์เชเดอร์ 2 เธรด</string>
-    <string name="game_low_spec_low_detail">mip-skip LOD bias มากขึ้น, 1 เธรด, จำกัด VRAM/หน่วยความจำ 2 GB และเชเดอร์แบบ async</string>
-    <string name="game_low_spec_ultra_detail">mip-skip LOD bias สูงสุด, 1 เธรด, จำกัด 1.5 GB, ปิด anisotropic filtering และเชเดอร์แบบ async</string>
+    <string name="game_low_spec_off_detail">ไม่มีการตั้งค่า DXVK เพิ่มเติม และไม่จำกัดความละเอียดอัตโนมัติ</string>
+    <string name="game_low_spec_balanced_detail">mip-skip LOD bias เล็กน้อย, คอมไพเลอร์เชเดอร์ 2 เธรด และจำกัดความละเอียดอัตโนมัติที่ 720p (1280x720) เว้นแต่มีการตั้งค่าความละเอียดเกมด้วยตนเอง</string>
+    <string name="game_low_spec_low_detail">mip-skip LOD bias มากขึ้น, 1 เธรด, จำกัด VRAM/หน่วยความจำ 2 GB, เชเดอร์แบบ async และจำกัดความละเอียดอัตโนมัติที่ 540p (960x540) เว้นแต่มีการตั้งค่าความละเอียดเกมด้วยตนเอง</string>
+    <string name="game_low_spec_ultra_detail">mip-skip LOD bias สูงสุด, 1 เธรด, จำกัด 1.5 GB, ปิด anisotropic filtering, เชเดอร์แบบ async และจำกัดความละเอียดอัตโนมัติที่ 450p (800x450) เว้นแต่มีการตั้งค่าความละเอียดเกมด้วยตนเอง</string>
     <string name="game_res_title">ความละเอียดของเกม</string>
     <string name="game_settings_card">การตั้งค่า</string>
     <string name="game_settings_menu_title">การตั้งค่า %1$s</string>

@@ -580,10 +580,10 @@
     <string name="game_low_spec_balanced">Balanced</string>
     <string name="game_low_spec_low">Low-Spec</string>
     <string name="game_low_spec_ultra">Ultra Low</string>
-    <string name="game_low_spec_off_detail">No DXVK overrides.</string>
-    <string name="game_low_spec_balanced_detail">Mild mip-skip LOD bias and 2 shader compiler threads.</string>
-    <string name="game_low_spec_low_detail">Stronger mip-skip LOD bias, 1 compiler thread, 2 GB VRAM/memory cap and async shaders.</string>
-    <string name="game_low_spec_ultra_detail">Maximum mip-skip LOD bias, 1 compiler thread, 1.5 GB cap, no anisotropic filtering and async shaders.</string>
+    <string name="game_low_spec_off_detail">No DXVK overrides or automatic resolution cap.</string>
+    <string name="game_low_spec_balanced_detail">Mild mip-skip LOD bias, 2 shader compiler threads and automatic 720p (1280x720) cap unless a manual game resolution overrides it.</string>
+    <string name="game_low_spec_low_detail">Stronger mip-skip LOD bias, 1 compiler thread, 2 GB VRAM/memory cap, async shaders and automatic 540p (960x540) cap unless a manual game resolution overrides it.</string>
+    <string name="game_low_spec_ultra_detail">Maximum mip-skip LOD bias, 1 compiler thread, 1.5 GB cap, no anisotropic filtering, async shaders and automatic 450p (800x450) cap unless a manual game resolution overrides it.</string>
     <string name="game_steam_with">Starts with Steam</string>
     <string name="game_steam_without">Starts without Steam</string>
     <string name="game_res_title">Game resolution</string>

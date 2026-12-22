@@ -55,4 +55,17 @@ class LowSpecPresetTest {
             LowSpecPreset.mergeDxvk(base, LowSpecPreset.Mode.ULTRA),
         )
     }
+
+    @Test fun recommendedResolutionMatchesEveryModeAndIsValid() {
+        assertEquals(null, LowSpecPreset.recommendedResolution(LowSpecPreset.Mode.OFF))
+        assertEquals(GameResolution.Fixed(1280, 720), LowSpecPreset.recommendedResolution(LowSpecPreset.Mode.BALANCED))
+        assertEquals(GameResolution.Fixed(960, 540), LowSpecPreset.recommendedResolution(LowSpecPreset.Mode.LOW))
+        assertEquals(GameResolution.Fixed(800, 450), LowSpecPreset.recommendedResolution(LowSpecPreset.Mode.ULTRA))
+        for (mode in LowSpecPreset.Mode.values()) {
+            val res = LowSpecPreset.recommendedResolution(mode) ?: continue
+            assertEquals(true, GameResolution.valid(res.width, res.height))
+            assertEquals(0, res.width % 2)
+            assertEquals(0, res.height % 2)
+        }
+    }
 }
