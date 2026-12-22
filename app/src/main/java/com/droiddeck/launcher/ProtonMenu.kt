@@ -35,6 +35,7 @@ internal class ProtonMenu(
         val experimentalReleases = mutableStateOf<List<ExperimentalProtons.Release>>(emptyList())
         var fetchedReleases = emptyList<ExperimentalProtons.Release>()
         val checking = java.util.concurrent.atomic.AtomicBoolean(false)
+        val prefetching = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     }
     var protonRows by Operation.rows
     var protonBusyId by Operation.busyId
@@ -54,6 +55,8 @@ internal class ProtonMenu(
     @VisibleForTesting internal var experimentalRefresh: () -> List<ExperimentalProtons.Release>? = { ExperimentalProtons.refresh(activity) }
     @VisibleForTesting internal var installer: (ProtonExtras.Tool, (String, Int) -> Unit) -> String? =
         { tool, progress -> ProtonExtras.install(activity, tool, onProgress = progress) }
+    @VisibleForTesting internal var prefetcher: (ProtonExtras.Tool, (String, Int) -> Unit) -> String? =
+        { tool, progress -> ProtonExtras.prefetch(activity, tool, onProgress = progress) }
 
     fun installProton(id: String, automatic: Boolean = false) {
         val tool = ProtonExtras.tools.firstOrNull { it.id == id } ?: return
@@ -86,7 +89,10 @@ internal class ProtonMenu(
                     else android.widget.Toast.makeText(activity, problem, android.widget.Toast.LENGTH_LONG).show()
                 }
                 if (problem == null) onInstalled()
-                if (automatic) ensureAutoUpdates()
+                if (automatic) {
+                    attemptsFor().edit().remove("${tool.id}.readyTag").apply()
+                    ensureAutoUpdates()
+                }
             }
         }, "install-proton-$id").start()
     }
@@ -238,13 +244,51 @@ internal class ProtonMenu(
             }, "proton-tidy").start()
             return
         }
-        val attempts = activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE)
+        val attempts = attemptsFor()
+        val ready = ProtonExtras.tools.firstNotNullOfOrNull { tool ->
+            val update = ProtonExtras.update(activity, tool) ?: ProtonExtras.missing(activity, tool) ?: return@firstNotNullOfOrNull null
+            if (attempts.getString("${tool.id}.readyTag", null) == update) tool to update else null
+        }
+        if (ready != null) {
+            val (tool, update) = ready
+            attempts.edit().putString("${tool.id}.tag", update).putLong("${tool.id}.at", now).apply()
+            installProton(tool.id, automatic = true)
+            return
+        }
         val (tool, update) = ProtonExtras.tools.firstNotNullOfOrNull { tool ->
             val update = ProtonExtras.update(activity, tool) ?: ProtonExtras.missing(activity, tool) ?: return@firstNotNullOfOrNull null
+            if (tool.id in Operation.prefetching) return@firstNotNullOfOrNull null
             val previous = attempts.getLong("${tool.id}.at", 0L)
             if (attempts.getString("${tool.id}.tag", null) != update || now - previous !in 0 until 15L * 60 * 1000) tool to update else null
         } ?: return
-        attempts.edit().putString("${tool.id}.tag", update).putLong("${tool.id}.at", now).apply()
-        installProton(tool.id, automatic = true)
+        if (ProtonExtras.installedAll(activity, tool).isEmpty()) {
+            attempts.edit().putString("${tool.id}.tag", update).putLong("${tool.id}.at", now).apply()
+            installProton(tool.id, automatic = true)
+        } else {
+            prefetchUpdate(tool, update, now)
+        }
+    }
+
+    private fun attemptsFor() =
+        activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE)
+
+    private fun prefetchUpdate(tool: ProtonExtras.Tool, update: String, now: Long) {
+        if (!Operation.prefetching.add(tool.id)) return
+        attemptsFor().edit().putString("${tool.id}.tag", update).putLong("${tool.id}.at", now).apply()
+        Thread({
+            try {
+                val problem = runCatching {
+                    prefetcher(tool) { _, _ -> }
+                }.getOrElse { it.message ?: it.javaClass.simpleName }
+                if (problem == null) {
+                    attemptsFor().edit().putString("${tool.id}.readyTag", update).apply()
+                    Log.i("ProtonMenu", "auto-update ${tool.id}: downloaded $update in background; will install on next idle launch")
+                } else {
+                    Log.w("ProtonMenu", "auto-update ${tool.id}: $problem")
+                }
+            } finally {
+                Operation.prefetching.remove(tool.id)
+            }
+        }, "prefetch-proton-${tool.id}").start()
     }
 }

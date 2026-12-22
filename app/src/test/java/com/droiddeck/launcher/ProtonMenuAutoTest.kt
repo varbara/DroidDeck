@@ -62,12 +62,14 @@ class ProtonMenuAutoTest {
         for (tool in ProtonExtras.tools) latest.put(tool.id, JSONObject()
             .put("tag", "${tool.prefix}-11-12").put("at", System.currentTimeMillis()))
         File(activity.filesDir, "proton-latest.json").writeText(latest.toString())
+        prefetching().clear()
         menu = ProtonMenu(activity, Handler(Looper.getMainLooper())) { idle }
         menu.protonBusyId = null
         menu.protonProblem = null
         menu.protonStage = null
         menu.protonPercent = -1
         menu.experimentalRefresh = { emptyList() }
+        menu.prefetcher = { _, _ -> null }
         menu.installer = { tool, progress ->
             progress("Installing ${tool.name}", 50)
             install("${tool.prefix}-11-12")
@@ -171,6 +173,17 @@ class ProtonMenuAutoTest {
         fail("Proton work did not finish")
     }
 
+    private fun readyTag(id: String): String? =
+        activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE)
+            .getString("$id.readyTag", null)
+
+    @Suppress("UNCHECKED_CAST")
+    private fun prefetching(): MutableSet<String> {
+        val operation = ProtonMenu::class.java.declaredClasses.first { it.simpleName == "Operation" }
+        val instance = operation.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)
+        return operation.getDeclaredField("prefetching").apply { isAccessible = true }.get(instance) as MutableSet<String>
+    }
+
     @Test fun aCachedCheckUpdatesOnlyInstalledFamiliesAndReplacesOlderDroidDeckProton() {
         val older = install("DroidDeck-Proton-11-11.1")
         val request = File(root, "root/.local/share/droiddeck-compat/request.json").apply {
@@ -178,8 +191,20 @@ class ProtonMenuAutoTest {
             writeText("{\"seq\":1,\"dir\":\"DroidDeck-Proton-11-11.1\",\"valve\":false}")
         }
         val before = request.readText()
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        menu.prefetcher = { _, _ ->
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            null
+        }
         assertFalse(ProtonExtras.checkLatest(activity))
         menu.checkUpdates()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        assertNull(menu.protonBusyId)
+        gate.countDown()
+        waitUntil { readyTag("droiddeck") == "DroidDeck-Proton-11-12" && prefetching().isEmpty() }
+        menu.ensureAutoUpdates()
         waitUntil { menu.protonRows.singleOrNull { it.id == "droiddeck" }?.installed == "DroidDeck-Proton-11-12" && menu.protonBusyId == null && !older.exists() }
         assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
         assertEquals(before, request.readText())
@@ -189,7 +214,7 @@ class ProtonMenuAutoTest {
 
     @Test fun downloadsWaitForTheSessionNetworkPowerAndOtherInstallWork() {
         install("DroidDeck-Proton-11-11.1")
-        menu.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        menu.prefetcher = { tool, _ -> attempts.add(tool.id); "failed" }
         SessionState.running = true
         menu.ensureAutoUpdates()
         SessionState.running = false
@@ -205,7 +230,8 @@ class ProtonMenuAutoTest {
         assertTrue(attempts.isEmpty())
         idle = true
         menu.ensureAutoUpdates()
-        waitUntil { menu.protonBusyId == null }
+        waitUntil { attempts.isNotEmpty() && prefetching().isEmpty() }
+        assertNull(menu.protonBusyId)
         assertEquals(listOf("droiddeck"), attempts)
     }
 
@@ -248,9 +274,9 @@ class ProtonMenuAutoTest {
         java.nio.file.Files.createSymbolicLink(File(install("DroidDeck-Proton-11-12"), "user_settings.py").toPath(),
             File(root, "missing/dir/user_settings.py").toPath())
         install("GE-Proton11-11")
-        menu.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        menu.prefetcher = { tool, _ -> attempts.add(tool.id); "failed" }
         menu.ensureAutoUpdates()
-        waitUntil { menu.protonBusyId == null && attempts.isNotEmpty() }
+        waitUntil { menu.protonBusyId == null && attempts.isNotEmpty() && prefetching().isEmpty() }
         assertTrue(older.isDirectory)
         assertEquals(setOf("DroidDeck-Proton-11-11.2"), ProtonMenu.tidyLeft)
         assertEquals(listOf("ge"), attempts)
@@ -258,8 +284,9 @@ class ProtonMenuAutoTest {
         // the same builds are not tidied again on the next call
         menu.ensureAutoUpdates()
         assertNotEquals(ProtonExtras.OWN, menu.protonBusyId)
-        waitUntil { menu.protonBusyId == null }
+        waitUntil { menu.protonBusyId == null && prefetching().isEmpty() }
         assertTrue(older.isDirectory)
+        assertTrue(attempts.isEmpty())
     }
 
     @Test fun aFinishedInstallStartsTheComponentCheckAndAFailedOneDoesNot() {
@@ -278,19 +305,29 @@ class ProtonMenuAutoTest {
     @Test fun aFailedUpdateDoesNotLoopOrBlockOtherInstalledFamilies() {
         val ge = install("GE-Proton11-11")
         install("DroidDeck-Proton-11-11.1")
-        menu.installer = { tool, _ ->
+        val installs = mutableListOf<String>()
+        menu.prefetcher = { tool, _ ->
             attempts.add(tool.id)
-            if (tool.id == "ge") throw IllegalStateException("download failed")
+            if (tool.id == "ge") "download failed" else null
+        }
+        menu.installer = { tool, _ ->
+            installs.add(tool.id)
             install("${tool.prefix}-11-12")
             null
         }
         menu.ensureAutoUpdates()
-        waitUntil { menu.protonBusyId == null }
-        menu.ensureAutoUpdates()
-        waitUntil { menu.protonBusyId == null }
-        assertEquals(listOf("ge", "droiddeck"), attempts)
+        waitUntil { attempts == listOf("ge") && prefetching().isEmpty() }
+        assertNull(menu.protonBusyId)
         assertTrue(ge.isDirectory)
+        menu.ensureAutoUpdates()
+        waitUntil { readyTag("droiddeck") == "DroidDeck-Proton-11-12" && prefetching().isEmpty() }
+        assertEquals(listOf("ge", "droiddeck"), attempts)
+        assertTrue(installs.isEmpty())
+        menu.ensureAutoUpdates()
+        waitUntil { installs == listOf("droiddeck") && menu.protonBusyId == null }
+        assertEquals(listOf("ge", "droiddeck"), attempts)
         assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
+        assertNull(readyTag("droiddeck"))
         assertNull(menu.protonStage)
         assertEquals(-1, menu.protonPercent)
     }
@@ -309,28 +346,69 @@ class ProtonMenuAutoTest {
 
     @Test fun aFailedReleaseIsNotRetriedAfterRecreatingTheLauncher() {
         install("DroidDeck-Proton-11-11.1")
-        menu.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        menu.prefetcher = { tool, _ -> attempts.add(tool.id); "failed" }
         menu.ensureAutoUpdates()
-        waitUntil { menu.protonBusyId == null }
+        waitUntil { attempts == listOf("droiddeck") && prefetching().isEmpty() }
         val recreated = Robolectric.buildActivity(Activity::class.java).setup().get()
         val next = ProtonMenu(recreated, Handler(Looper.getMainLooper()))
+        val retried = CountDownLatch(1)
+        next.prefetcher = { tool, _ -> attempts.add(tool.id); retried.countDown(); "failed" }
         next.installer = { tool, _ -> attempts.add(tool.id); "failed" }
         next.ensureAutoUpdates()
+        assertFalse(retried.await(200, TimeUnit.MILLISECONDS))
         assertNull(next.protonBusyId)
         assertEquals(listOf("droiddeck"), attempts)
     }
 
     @Test fun automaticUpdatesWaitForEveryNonEndedSessionPhaseEvenWhenRunningIsFalse() {
         install("DroidDeck-Proton-11-11.1")
+        menu.prefetcher = { tool, _ -> attempts.add(tool.id); null }
         for (phase in SessionPhase.entries.filter { it != SessionPhase.IDLE && it != SessionPhase.FAILED }) {
             SessionState.phase = phase
             menu.ensureAutoUpdates()
             assertNull("Must wait during $phase", menu.protonBusyId)
         }
+        assertTrue(attempts.isEmpty())
         SessionState.phase = SessionPhase.FAILED
         menu.ensureAutoUpdates()
-        waitUntil { menu.protonBusyId == null }
-        assertEquals("DroidDeck-Proton-11-12", ProtonExtras.installed(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
+        waitUntil { attempts == listOf("droiddeck") && readyTag("droiddeck") == "DroidDeck-Proton-11-12" && prefetching().isEmpty() }
+        assertNull(menu.protonBusyId)
+        assertEquals("DroidDeck-Proton-11-11.1", ProtonExtras.installed(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
+        menu.ensureAutoUpdates()
+        waitUntil { menu.protonBusyId == null && ProtonExtras.installed(activity, ProtonExtras.tools.first { it.id == "droiddeck" }) == "DroidDeck-Proton-11-12" }
+        assertNull(readyTag("droiddeck"))
+    }
+
+    @Test fun backgroundPrefetchDoesNotSetBusyIdAndInstallsOnNextIdle() {
+        install("DroidDeck-Proton-11-11.1")
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val installs = mutableListOf<String>()
+        menu.prefetcher = { _, _ ->
+            started.countDown()
+            gate.await(5, TimeUnit.SECONDS)
+            null
+        }
+        menu.installer = { tool, _ ->
+            installs.add(tool.id)
+            install("${tool.prefix}-11-12")
+            null
+        }
+        menu.ensureAutoUpdates()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        assertNull(menu.protonBusyId)
+        assertNull(readyTag("droiddeck"))
+        gate.countDown()
+        waitUntil { readyTag("droiddeck") == "DroidDeck-Proton-11-12" && prefetching().isEmpty() }
+        assertNull(menu.protonBusyId)
+        assertTrue(installs.isEmpty())
+        menu.ensureAutoUpdates()
+        waitUntil {
+            installs == listOf("droiddeck") && menu.protonBusyId == null &&
+                readyTag("droiddeck") == null &&
+                ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }) == listOf("DroidDeck-Proton-11-12")
+        }
+        assertEquals(listOf("droiddeck"), installs)
     }
 
     @Test fun droidDeckProtonIsInstalledWhenMissingUnlessTheUserRemovedIt() {
@@ -363,6 +441,7 @@ class ProtonMenuAutoTest {
         val launcher = Robolectric.buildActivity(FrontEndActivity::class.java).get()
         val protons = ReflectionHelpers.getField<ProtonMenu>(launcher, "protons")
         protons.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        protons.prefetcher = { tool, _ -> attempts.add(tool.id); "failed" }
         Motion.refresh(launcher)
         LaunchOrigin.mark(Rect(0f, 0f, 100f, 100f), "game")
         launcher.startActivity(Intent(launcher, SessionActivity::class.java))
