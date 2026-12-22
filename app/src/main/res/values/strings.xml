@@ -574,6 +574,16 @@
     <string name="game_no_steam_on">On</string>
     <string name="game_shared_prefix_title">Shared prefix</string>
     <string name="game_shared_prefix_summary">Share one Windows prefix per Proton version to save storage. Turn off if this game needs its own isolated prefix.</string>
+    <string name="game_low_spec_title">Low-spec rendering</string>
+    <string name="game_low_spec_summary">NX2Apple-style mip-skip LOD bias, VRAM/memory cap and shader compiler thread tuning via DXVK.</string>
+    <string name="game_low_spec_off">Off</string>
+    <string name="game_low_spec_balanced">Balanced</string>
+    <string name="game_low_spec_low">Low-Spec</string>
+    <string name="game_low_spec_ultra">Ultra Low</string>
+    <string name="game_low_spec_off_detail">No DXVK overrides.</string>
+    <string name="game_low_spec_balanced_detail">Mild mip-skip LOD bias and 2 shader compiler threads.</string>
+    <string name="game_low_spec_low_detail">Stronger mip-skip LOD bias, 1 compiler thread, 2 GB VRAM/memory cap and async shaders.</string>
+    <string name="game_low_spec_ultra_detail">Maximum mip-skip LOD bias, 1 compiler thread, 1.5 GB cap, no anisotropic filtering and async shaders.</string>
     <string name="game_steam_with">Starts with Steam</string>
     <string name="game_steam_without">Starts without Steam</string>
     <string name="game_res_title">Game resolution</string>

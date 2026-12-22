@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AtomicFile
 import android.util.Log
 import com.droiddeck.launcher.core.GameEnvironment
+import com.droiddeck.launcher.core.LowSpecPreset
 import com.droiddeck.launcher.core.TextureFiltering
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.json.JSONObject
@@ -101,6 +102,17 @@ object GameEnvironmentStore {
         return config
     }
 
+    @Synchronized
+    fun gameLowSpecPreset(context: Context, scope: String): LowSpecPreset.Mode =
+        GameEnvironment.gameLowSpecPreset(read(context), scope)
+
+    @Synchronized
+    fun setGameLowSpecPreset(context: Context, scope: String, mode: LowSpecPreset.Mode): GameEnvironment.Config {
+        val config = GameEnvironment.withGameLowSpecPreset(read(context), scope, mode)
+        save(context, config)
+        return config
+    }
+
 
     @Synchronized
     fun setGameDirectController(context: Context, scope: String, on: Boolean): GameEnvironment.Config {
@@ -185,14 +197,20 @@ object GameEnvironmentStore {
         val generalLodBias = SessionPrefs.textureLodBias(context)
         val gameDxvk = JSONObject()
         SessionPrefs.gameTextureFiltering(context).forEach { (scope, choice) ->
-            gameDxvk.put(
-                scope,
-                TextureFiltering.dxvkOptions(
-                    choice.anisotropy ?: generalAnisotropy,
-                    choice.lodBias ?: generalLodBias,
-                    autoBias,
-                ),
+            val options = TextureFiltering.dxvkOptions(
+                choice.anisotropy ?: generalAnisotropy,
+                choice.lodBias ?: generalLodBias,
+                autoBias,
             )
+            val preset = resolved.games[scope]?.let { LowSpecPreset.of(it[GameEnvironment.LOW_SPEC_PRESET]) }
+                ?: LowSpecPreset.Mode.OFF
+            gameDxvk.put(scope, LowSpecPreset.mergeDxvk(options, preset))
+        }
+        resolved.games.forEach { (scope, entries) ->
+            if (gameDxvk.has(scope)) return@forEach
+            val preset = LowSpecPreset.of(entries[GameEnvironment.LOW_SPEC_PRESET])
+            if (preset == LowSpecPreset.Mode.OFF) return@forEach
+            gameDxvk.put(scope, LowSpecPreset.mergeDxvk(dxvk, preset))
         }
         if (gameDxvk.length() > 0) json.put(DXVK_CONFIG_GAMES, gameDxvk)
         json.put(

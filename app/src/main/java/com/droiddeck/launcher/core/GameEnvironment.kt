@@ -70,6 +70,17 @@ object GameEnvironment {
         }
     }
 
+    const val LOW_SPEC_PRESET = "DROIDDECK_LOW_SPEC_PRESET"
+
+    fun gameLowSpecPreset(config: Config, scope: String): LowSpecPreset.Mode =
+        if (scope.isEmpty()) LowSpecPreset.Mode.OFF
+        else LowSpecPreset.of(config.games[scope]?.get(LOW_SPEC_PRESET))
+
+    fun withGameLowSpecPreset(config: Config, scope: String, mode: LowSpecPreset.Mode): Config {
+        require(scope.isNotEmpty() && validScope(scope))
+        return withScopeValue(config, scope, LOW_SPEC_PRESET, mode.id.takeIf { mode != LowSpecPreset.Mode.OFF })
+    }
+
     const val GAME_LANGUAGE = "DROIDDECK_GAME_LANGUAGE"
 
     val steamLanguages: Set<String> = setOf(

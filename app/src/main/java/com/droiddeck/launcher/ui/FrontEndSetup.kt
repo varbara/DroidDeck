@@ -1290,6 +1290,9 @@ internal class GameSettingsState(
     var saving by mutableStateOf(false)
     val noSteam: Boolean get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameNoSteam(it, scope, defaultNoSteam) } == true
     val sharedPrefix: Boolean get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameSharedPrefix(it, scope) } ?: true
+    val lowSpecPreset: com.droiddeck.launcher.core.LowSpecPreset.Mode
+        get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameLowSpecPreset(it, scope) }
+            ?: com.droiddeck.launcher.core.LowSpecPreset.Mode.OFF
 
     fun save(change: (android.content.Context) -> com.droiddeck.launcher.core.GameEnvironment.Config?) {
         if (saving) return
@@ -1354,6 +1357,20 @@ internal fun GameSettingsMenus(
     val current = state.config
     val noSteam = state.noSteam
     val sharedPrefix = state.sharedPrefix
+    val lowSpecPreset = state.lowSpecPreset
+    val lowSpecKey = "game-settings-lowspec"
+    val lowSpecLabels = mapOf(
+        com.droiddeck.launcher.core.LowSpecPreset.Mode.OFF to stringResource(R.string.game_low_spec_off),
+        com.droiddeck.launcher.core.LowSpecPreset.Mode.BALANCED to stringResource(R.string.game_low_spec_balanced),
+        com.droiddeck.launcher.core.LowSpecPreset.Mode.LOW to stringResource(R.string.game_low_spec_low),
+        com.droiddeck.launcher.core.LowSpecPreset.Mode.ULTRA to stringResource(R.string.game_low_spec_ultra),
+    )
+    val lowSpecDetails = mapOf(
+        com.droiddeck.launcher.core.LowSpecPreset.Mode.OFF to stringResource(R.string.game_low_spec_off_detail),
+        com.droiddeck.launcher.core.LowSpecPreset.Mode.BALANCED to stringResource(R.string.game_low_spec_balanced_detail),
+        com.droiddeck.launcher.core.LowSpecPreset.Mode.LOW to stringResource(R.string.game_low_spec_low_detail),
+        com.droiddeck.launcher.core.LowSpecPreset.Mode.ULTRA to stringResource(R.string.game_low_spec_ultra_detail),
+    )
     val fex = current?.let { runCatching { com.droiddeck.launcher.core.GameEnvironment.gameFexPreset(it, scope) }.getOrNull() }
     val sync = current?.let { runCatching { com.droiddeck.launcher.core.GameEnvironment.gameSync(it, scope) }.getOrNull() }
     val ready = current != null && !state.saving
@@ -1464,6 +1481,11 @@ internal fun GameSettingsMenus(
             val on = !sharedPrefix
             save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameSharedPrefix(it, scope, on) }
         }
+        MenuItem(
+            stringResource(R.string.game_low_spec_title), checked = false, enabled = ready,
+            detail = lowSpecLabels.getValue(lowSpecPreset),
+            trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+        ) { host.open = lowSpecKey }
         if (noSteam) MenuItem(
             stringResource(R.string.game_res_title), checked = false, enabled = ready,
             detail = resolutionLabel(resolution),
@@ -1796,6 +1818,18 @@ internal fun GameSettingsMenus(
             MenuItem(stringResource(option.label), checked = fex == option.id, enabled = ready, detail = stringResource(option.detail)) {
                 host.open = key
                 save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameFexPreset(it, scope, option.id) }
+            }
+        }
+    }
+    AnchoredMenu(host.open == lowSpecKey, onDismiss = { if (host.open == lowSpecKey) host.open = null }, title = stringResource(R.string.game_low_spec_title)) { first ->
+        com.droiddeck.launcher.core.LowSpecPreset.Mode.entries.forEachIndexed { index, mode ->
+            MenuItem(
+                lowSpecLabels.getValue(mode), checked = lowSpecPreset == mode, enabled = ready,
+                detail = lowSpecDetails.getValue(mode),
+                focusRequester = if (index == 0) first else null,
+            ) {
+                host.open = key
+                save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameLowSpecPreset(it, scope, mode) }
             }
         }
     }
