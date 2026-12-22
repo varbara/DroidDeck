@@ -743,9 +743,13 @@ class SessionService : Service() {
         val size = SessionState.outputSize
         val guest = ArrayList<String>()
         val steamHere = SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP
-        runCatching { SessionEvents.step("components-xbox") { XboxBackCompatComponents.ensure(this) } }
-            .onSuccess { if (it != null) Log.i(TAG, it) }
-            .onFailure { Log.w(TAG, "original Xbox components", it) }
+        val steamProtonRun = SessionState.mode == MODE_RUN &&
+            SessionState.program?.startsWith("/usr/local/bin/droiddeck-proton-run") == true
+        if (!steamProtonRun) {
+            runCatching { SessionEvents.step("components-xbox") { XboxBackCompatComponents.ensure(this) } }
+                .onSuccess { if (it != null) Log.i(TAG, it) }
+                .onFailure { Log.w(TAG, "original Xbox components", it) }
+        }
         runCatching { SessionEvents.step("components-republish") { ComponentsManager.republish(this) } }
             .onSuccess { if (it) Log.i(TAG, "component selections published for the installed Proton builds") }
             .onFailure { Log.w(TAG, "component selections", it) }
@@ -1083,6 +1087,16 @@ class SessionService : Service() {
             Log.i(TAG, "session stopped while its audio relay was starting; not launching it")
             abandonStart(gen, sessionDir, started)
             return
+        }
+        if (SessionState.mode == MODE_RUN) {
+            SessionEvents.step("steam-cloud-prelaunch") {
+                com.droiddeck.launcher.stores.steam.SteamCloudSync.awaitPreLaunchSync(4_000L)
+            }
+            if (!stillStarting()) {
+                Log.i(TAG, "session stopped while cloud saves were syncing; not launching it")
+                abandonStart(gen, sessionDir, started)
+                return
+            }
         }
 
         val line = command.joinToString(" ") {

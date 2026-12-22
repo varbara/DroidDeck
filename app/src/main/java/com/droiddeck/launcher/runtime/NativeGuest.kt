@@ -314,10 +314,13 @@ object NativeGuest {
             for (link in links) {
                 try {
                     if (!Files.isSymbolicLink(link)) continue
-                    val guest = guestLinkTarget(Files.readSymbolicLink(link).toString(), root.path, binds) ?: continue
+                    val existing = Files.readSymbolicLink(link)
+                    val guest = guestLinkTarget(existing.toString(), root.path, binds) ?: continue
+                    val desired = java.nio.file.Paths.get(guest)
+                    if (existing == desired) continue
                     val temp = link.resolveSibling(".relink-" + link.fileName)
                     Files.deleteIfExists(temp)
-                    Files.createSymbolicLink(temp, java.nio.file.Paths.get(guest))
+                    Files.createSymbolicLink(temp, desired)
                     Files.move(temp, link, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                     rewritten++
                 } catch (_: java.io.IOException) {

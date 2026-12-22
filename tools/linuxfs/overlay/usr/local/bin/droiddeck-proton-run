@@ -510,40 +510,138 @@ def arguments(program, args, desktop=None, compatdata=None):
     return [program] + args
 
 
-def find_steam_api_dlls(roots, max_depth=5):
-    found = []
+SCAN_CACHE_NAME = ".dll-scan-cache.json"
+_SCAN_MEMO = {}
+
+
+def _scan_fingerprint(roots, exe_path=None, max_depth=5):
+    entries = []
     seen = set()
     for base in roots:
         if not base or not os.path.isdir(base):
             continue
-        base_real = os.path.realpath(base)
-        base_depth = base_real.rstrip(os.sep).count(os.sep)
-        for dirpath, dirnames, filenames in os.walk(base_real):
-            depth = dirpath.rstrip(os.sep).count(os.sep) - base_depth
-            if depth >= max_depth:
-                dirnames[:] = []
-            else:
-                dirnames[:] = [d for d in dirnames if d.lower() not in ("compatdata", "pfx", ".git")]
-            for name in filenames:
-                low = name.lower()
-                if low in GBE_DLLS:
-                    full = os.path.join(dirpath, name)
-                    if full not in seen:
-                        seen.add(full)
-                        found.append((full, low))
-    return found
+        real = os.path.realpath(base)
+        if real in seen:
+            continue
+        seen.add(real)
+        try:
+            st = os.stat(real)
+        except OSError:
+            continue
+        entries.append([real, st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns])
+    entries.sort()
+    exe = None
+    if exe_path:
+        real_exe = os.path.realpath(exe_path)
+        try:
+            st = os.stat(exe_path)
+            exe = [real_exe, st.st_mtime_ns, st.st_size]
+        except OSError:
+            exe = [real_exe, None, None]
+    return {"roots": entries, "exe": exe, "max_depth": max_depth}
 
 
-def restore_stale_gbe_backups(roots, clean_appid=False, max_depth=5):
+def _memo_key(fingerprint, cache_path):
+    return json.dumps(fingerprint, sort_keys=True, separators=(",", ":")) + "|" + (cache_path or "")
+
+
+def _read_scan_cache(cache_path, fingerprint):
+    if not cache_path:
+        return None
+    try:
+        with open(cache_path, encoding="utf-8") as f:
+            entry = json.load(f)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if not isinstance(entry, dict) or entry.get("version") != 1:
+        return None
+    if entry.get("key") != fingerprint:
+        return None
+    dlls = entry.get("dlls")
+    if not isinstance(dlls, list):
+        return None
+    parsed = []
+    for item in dlls:
+        if (not isinstance(item, list) or len(item) != 2 or
+                not isinstance(item[0], str) or not isinstance(item[1], str)):
+            return None
+        if not os.path.isfile(item[0]):
+            return None
+        parsed.append((item[0], item[1]))
+    return {"dlls": parsed,
+            "no_stale_backups": entry.get("no_stale_backups") is True,
+            "no_stale_appid": entry.get("no_stale_appid") is True}
+
+
+def _write_scan_cache(cache_path, fingerprint, result):
+    if not cache_path:
+        return
+    folder = os.path.dirname(cache_path)
+    if not folder or not os.path.isdir(folder):
+        return
+    entry = {
+        "version": 1,
+        "key": fingerprint,
+        "dlls": [[path, low] for path, low in result["dlls"]],
+        "no_stale_backups": bool(result["no_stale_backups"]),
+        "no_stale_appid": bool(result["no_stale_appid"]),
+    }
+    tmp = "%s.tmp.%d" % (cache_path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(entry, f, separators=(",", ":"))
+        os.replace(tmp, cache_path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _load_scan_result(roots, exe_path, max_depth, cache_path):
+    fingerprint = _scan_fingerprint(roots, exe_path, max_depth)
+    key = _memo_key(fingerprint, cache_path)
+    result = _SCAN_MEMO.get(key)
+    if result is not None:
+        if all(os.path.isfile(path) for path, _ in result["dlls"]):
+            return result
+        _SCAN_MEMO.pop(key, None)
+    result = _read_scan_cache(cache_path, fingerprint)
+    if result is not None:
+        _SCAN_MEMO[key] = result
+    return result
+
+
+def _finish_scan(roots, exe_path, max_depth, cache_path, result):
+    fingerprint = _scan_fingerprint(roots, exe_path, max_depth)
+    _SCAN_MEMO[_memo_key(fingerprint, cache_path)] = result
+    _write_scan_cache(cache_path, fingerprint, result)
+    return result
+
+
+def _persist_scan_cache(cache_path, roots, exe_path, max_depth=5):
+    if not cache_path or os.path.isfile(cache_path):
+        return
+    fingerprint = _scan_fingerprint(roots, exe_path, max_depth)
+    result = _SCAN_MEMO.get(_memo_key(fingerprint, cache_path))
+    if result is not None:
+        _write_scan_cache(cache_path, fingerprint, result)
+
+
+def _scan_gbe_tree(roots, restore_backups, clean_appid, max_depth):
     backups = {dll + ".dd-orig" for dll in GBE_DLLS}
-    seen = set()
+    found = []
+    seen_files = set()
+    seen_bases = set()
+    no_stale_backups = True
+    no_stale_appid = True
     for base in roots:
         if not base or not os.path.isdir(base):
             continue
         base_real = os.path.realpath(base)
-        if base_real in seen:
+        if base_real in seen_bases:
             continue
-        seen.add(base_real)
+        seen_bases.add(base_real)
         base_depth = base_real.rstrip(os.sep).count(os.sep)
         for dirpath, dirnames, filenames in os.walk(base_real):
             depth = dirpath.rstrip(os.sep).count(os.sep) - base_depth
@@ -553,23 +651,55 @@ def restore_stale_gbe_backups(roots, clean_appid=False, max_depth=5):
                 dirnames[:] = [d for d in dirnames if d.lower() not in ("compatdata", "pfx", ".git")]
             for name in filenames:
                 low = name.lower()
-                if clean_appid and low == "steam_appid.txt":
-                    appid_file = os.path.join(dirpath, name)
-                    text = read_text(appid_file)
+                full = os.path.join(dirpath, name)
+                if low in GBE_DLLS and full not in seen_files:
+                    seen_files.add(full)
+                    found.append((full, low))
+                if low == "steam_appid.txt":
+                    text = read_text(full)
                     if text is not None and text.strip().isdigit():
+                        if clean_appid:
+                            try:
+                                os.unlink(full)
+                                say("steam-emu: removed stale %s" % full)
+                            except OSError as exc:
+                                say("steam-emu: could not remove %s (%s)" % (full, exc))
+                                no_stale_appid = False
+                        else:
+                            no_stale_appid = False
+                if low in backups:
+                    if restore_backups:
+                        backup = full
                         try:
-                            os.unlink(appid_file)
-                            say("steam-emu: removed stale %s" % appid_file)
+                            os.replace(backup, backup[:-len(".dd-orig")])
                         except OSError as exc:
-                            say("steam-emu: could not remove %s (%s)" % (appid_file, exc))
-                    continue
-                if low not in backups:
-                    continue
-                backup = os.path.join(dirpath, name)
-                try:
-                    os.replace(backup, backup[:-len(".dd-orig")])
-                except OSError as exc:
-                    say("steam-emu: could not restore %s (%s)" % (backup, exc))
+                            say("steam-emu: could not restore %s (%s)" % (backup, exc))
+                            no_stale_backups = False
+                    else:
+                        no_stale_backups = False
+    return {"dlls": found,
+            "no_stale_backups": no_stale_backups,
+            "no_stale_appid": no_stale_appid}
+
+
+def find_steam_api_dlls(roots, max_depth=5, cache_path=None, exe_path=None):
+    roots = tuple(roots)
+    cached = _load_scan_result(roots, exe_path, max_depth, cache_path)
+    if cached is not None:
+        return list(cached["dlls"])
+    result = _scan_gbe_tree(roots, False, False, max_depth)
+    _finish_scan(roots, exe_path, max_depth, cache_path, result)
+    return list(result["dlls"])
+
+
+def restore_stale_gbe_backups(roots, clean_appid=False, max_depth=5, cache_path=None, exe_path=None):
+    roots = tuple(roots)
+    cached = _load_scan_result(roots, exe_path, max_depth, cache_path)
+    if (cached is not None and cached["no_stale_backups"] and
+            (not clean_appid or cached["no_stale_appid"])):
+        return
+    result = _scan_gbe_tree(roots, True, clean_appid, max_depth)
+    _finish_scan(roots, exe_path, max_depth, cache_path, result)
 
 
 def read_steam_user(root):
@@ -859,8 +989,10 @@ def set_prefix_steam_language(compatdata, language):
             inside = bool(re.match(r'^\s*\[Software\\\\Valve\\\\Steam\]', line, re.I))
             continue
         if inside and re.match(r'^\s*"Language"\s*=', line, re.I):
-            lines[index] = '"Language"="%s"%s' % (language, "\n" if line.endswith("\n") else "")
-            changed = True
+            new_line = '"Language"="%s"%s' % (language, "\n" if line.endswith("\n") else "")
+            if new_line != line:
+                lines[index] = new_line
+                changed = True
             break
     if not changed:
         return
@@ -1277,12 +1409,13 @@ def scrub_gbe_registry(compat: str) -> None:
         else:
             out.extend(entry)
         i += 1
-    if not changed:
+    rebuilt = "".join(out)
+    if not changed or rebuilt == original:
         return
     tmp = "%s.dd-%d" % (reg_path, os.getpid())
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            f.write("".join(out))
+            f.write(rebuilt)
         os.replace(tmp, reg_path)
     except OSError:
         try:
@@ -1341,10 +1474,20 @@ def mirror_remote_saves(compat: str, root: str, appid: str) -> None:
         return
 
 
+def cold_client_loader_dir(target):
+    if target.kind == "steam":
+        if is_shared_prefix_dir(target.compatdata):
+            return os.path.join(target.compatdata, "dd-gbe", str(target.appid))
+        return os.path.join(f"{target.compatdata}-nosteam", "dd-gbe")
+    return os.path.join(target.compatdata, "dd-gbe")
+
+
 def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
     if os.environ.get("DD_STEAM_EMU", "1") == "0" or program.lower().endswith(".msi"):
         return None
-    dlls = find_steam_api_dlls({target.install, os.path.dirname(program)})
+    scan_roots = {target.install, os.path.dirname(program)}
+    scan_cache_path = os.path.join(cold_client_loader_dir(target), SCAN_CACHE_NAME)
+    dlls = find_steam_api_dlls(scan_roots, cache_path=scan_cache_path, exe_path=program)
     if not dlls:
         return None
     gbe = gbe_root()
@@ -1378,12 +1521,15 @@ def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
     except OSError as exc:
         say("steam-emu: could not prepare ColdClientLoader (%s)" % exc)
         return None
+    _persist_scan_cache(scan_cache_path, scan_roots, program)
     for name in ("steamclient.dll", "steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
         source = os.path.join(gbe, name)
         if not os.path.isfile(source):
             continue
         link = os.path.join(loader_dir, name)
         try:
+            if os.path.islink(link) and os.readlink(link) == source:
+                continue
             if os.path.islink(link) or os.path.exists(link):
                 os.unlink(link)
             os.symlink(source, link)
@@ -1413,9 +1559,12 @@ def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
         "[Persistence]",
         "Mode=0",
     ]
+    cold_client_ini = "\n".join(lines) + "\n"
+    cold_client_path = os.path.join(loader_dir, "ColdClientLoader.ini")
     try:
-        with open(os.path.join(loader_dir, "ColdClientLoader.ini"), "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
+        if read_text(cold_client_path) != cold_client_ini:
+            with open(cold_client_path, "w", encoding="utf-8") as f:
+                f.write(cold_client_ini)
     except OSError as exc:
         say("steam-emu: could not write ColdClientLoader.ini (%s)" % exc)
         return None
@@ -1426,9 +1575,10 @@ def prepare_cold_client(target, program, args, env, root, extra_scopes=()):
                  os.path.join(compat, "pfx", "drive_c", "users", "steamuser",
                               "AppData", "Roaming", "GSE Saves", "settings", "configs.user.ini")):
         try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(user_ini)
+            if read_text(path) != user_ini:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(user_ini)
         except OSError as exc:
             say("steam-emu: could not write %s (%s)" % (path, exc))
     set_prefix_steam_language(compat, lang)
@@ -1545,7 +1695,9 @@ def main(argv):
     except OSError:
         os.chdir(os.path.dirname(program))
     entry = os.path.join(folder, command)
-    restore_stale_gbe_backups({target.install, os.path.dirname(program)}, clean_appid=(target.kind == "steam"))
+    restore_stale_gbe_backups({target.install, os.path.dirname(program)}, clean_appid=(target.kind == "steam"),
+                              cache_path=os.path.join(cold_client_loader_dir(target), SCAN_CACHE_NAME),
+                              exe_path=program)
     apply_speedhack(program, env)
     loader_exe = prepare_cold_client(target, program, args, env, root, extra_scopes)
     if loader_exe:

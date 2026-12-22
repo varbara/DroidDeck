@@ -2,6 +2,7 @@ package com.droiddeck.launcher.stores.steam
 
 import android.content.Context
 import android.util.Log
+import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.session.GameEnvironmentStore
 import com.droiddeck.launcher.session.ProtonDefault
@@ -9,18 +10,26 @@ import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.storage.SteamStorage
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 
 /** Moves a Steam game's cloud saves down before it launches and up after the session ends. */
 object SteamCloudSync {
     private const val TAG = "SteamCloudSync"
+    private const val PRELAUNCH_TIMEOUT_MS = 4_000L
+    private const val PRELAUNCH_MAX_WAIT_MS = 5_000L
+    private const val PRELAUNCH_AWAIT_LOG_MS = 25L
     private val INSTALL_DIR = Regex("\"installdir\"\\s+\"((?:\\\\.|[^\"\\\\])*)\"", RegexOption.IGNORE_CASE)
     private val launchSyncExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "steam-cloud-sync").apply { isDaemon = true }
     }
+    private val preLaunchPending = AtomicReference<PendingPreLaunchSync?>(null)
+
+    private class PendingPreLaunchSync(val appId: Int, val done: CountDownLatch = CountDownLatch(1))
 
     data class SyncResult(
         val ok: Boolean,
@@ -185,6 +194,54 @@ object SteamCloudSync {
         syncManual(context, appId, direction)
     }
 
+    private fun cloudUnavailable(context: Context): Boolean = runCatching {
+        !AutoComponents.isOnline(context)
+    }.getOrDefault(false)
+
+    /** Starts the pre-launch cloud download while Android prepares the session; await it before the guest runs. */
+    fun beginPreLaunchSync(context: Context, appId: Int, installDirOverride: File? = null) {
+        if (appId <= 0) return
+        val appContext = context.applicationContext ?: context
+        val task = PendingPreLaunchSync(appId)
+        val previous = preLaunchPending.getAndSet(task)
+        if (previous != null && previous.done.count > 0L) {
+            Log.i(TAG, "cloud prelaunch ${previous.appId}: replaced by $appId")
+        }
+        Thread({
+            try {
+                syncBeforeLaunch(appContext, appId.toLong(), installDirOverride)
+            } catch (t: Throwable) {
+                Log.w(TAG, "cloud prelaunch $appId: ${t.javaClass.simpleName}")
+            } finally {
+                task.done.countDown()
+            }
+        }, "steam-cloud-prelaunch-$appId").apply { isDaemon = true }.start()
+    }
+
+    /** Waits for the in-flight pre-launch download if it has not already finished; returns at once when nothing is pending. */
+    fun awaitPreLaunchSync(timeoutMs: Long = PRELAUNCH_TIMEOUT_MS): Boolean {
+        val task = preLaunchPending.getAndSet(null) ?: return false
+        if (task.done.count == 0L) return true
+        val started = System.nanoTime()
+        val budgetMs = timeoutMs.coerceAtLeast(0L).coerceAtMost(PRELAUNCH_MAX_WAIT_MS)
+        val finished = try {
+            task.done.await(budgetMs, TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            Log.w(TAG, "cloud prelaunch ${task.appId}: await interrupted")
+            return false
+        }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        if (finished) {
+            if (elapsedMs >= PRELAUNCH_AWAIT_LOG_MS) {
+                Log.i(TAG, "cloud prelaunch ${task.appId}: finished after ${elapsedMs}ms wait")
+            }
+        } else {
+            Log.w(TAG, "cloud prelaunch ${task.appId}: timed out after ${elapsedMs}ms")
+        }
+        return finished
+    }
+
     fun syncBeforeLaunch(context: Context, appId: Long, installDirOverride: File? = null) {
         if (appId <= 0 || appId >= 0x80000000L) return
         runCatching {
@@ -192,12 +249,16 @@ object SteamCloudSync {
                 mirrorGseAndUserdata(File(paths.steamRoot), File(paths.compatDir), appId.toInt())
             }
         }.onFailure { Log.w(TAG, "mirror before launch $appId: ${it.message ?: it.javaClass.simpleName}") }
+        if (cloudUnavailable(context)) {
+            Log.i(TAG, "cloud down $appId: skipped (offline or no network)")
+            return
+        }
         val future = launchSyncExecutor.submit { syncManual(context, appId.toInt(), "down", installDirOverride) }
         try {
-            future.get(10, TimeUnit.SECONDS)
+            future.get(5, TimeUnit.SECONDS)
         } catch (e: TimeoutException) {
             future.cancel(true)
-            Log.w(TAG, "cloud down $appId: timed out after 10s")
+            Log.w(TAG, "cloud down $appId: timed out after 5s")
         } catch (e: InterruptedException) {
             future.cancel(true)
             Thread.currentThread().interrupt()

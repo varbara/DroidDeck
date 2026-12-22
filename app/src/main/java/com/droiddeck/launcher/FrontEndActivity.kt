@@ -1258,7 +1258,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             val added = if (com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game)) runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull() else null
             val command = com.droiddeck.launcher.session.NoSteamLaunch.command(game, added)
             if (game.appId > 0 && com.droiddeck.launcher.frontend.Library.fromSteamClient(game)) {
-                com.droiddeck.launcher.stores.steam.SteamCloudSync.syncBeforeLaunch(app, game.appId.toLong(), game.gameFiles)
+                com.droiddeck.launcher.stores.steam.SteamCloudSync.beginPreLaunchSync(app, game.appId, game.gameFiles)
             }
             ui.post {
                 onHandled()

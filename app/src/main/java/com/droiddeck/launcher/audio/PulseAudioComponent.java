@@ -27,6 +27,8 @@ public class PulseAudioComponent extends SessionPart {
     public static final String SOCKET_NAME = "PS0";
     private static final String MIC_SOURCE = "DirectAudioMic";
     private static final String BUNDLE_STAMP = "2026-10-08-pa13-directaudio-native";
+    private static volatile String cachedBundleKey;
+    private static volatile String cachedBundleChecksum;
 
 
 
@@ -157,7 +159,23 @@ public class PulseAudioComponent extends SessionPart {
         this.micFifoPath = micFifoPath;
     }
 
+    private String apkIdentity() {
+        try {
+            String sourceDir = app().getApplicationInfo().sourceDir;
+            if (sourceDir == null) return "";
+            File apk = new File(sourceDir);
+            return apk.length() + ":" + apk.lastModified();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private String bundleChecksum() {
+        String key = apkIdentity();
+        if (!key.isEmpty() && key.equals(cachedBundleKey)) {
+            String cached = cachedBundleChecksum;
+            if (cached != null) return cached;
+        }
         java.util.zip.CRC32 crc = new java.util.zip.CRC32();
         byte[] buf = new byte[64 * 1024];
         try (java.io.InputStream in = app().getAssets().open("pulseaudio.tzst")) {
@@ -166,7 +184,12 @@ public class PulseAudioComponent extends SessionPart {
         } catch (java.io.IOException e) {
             return "?";
         }
-        return Long.toHexString(crc.getValue());
+        String checksum = Long.toHexString(crc.getValue());
+        if (!key.isEmpty()) {
+            cachedBundleChecksum = checksum;
+            cachedBundleKey = key;
+        }
+        return checksum;
     }
 
     public void setLogFile(File file) {
@@ -191,18 +214,32 @@ public class PulseAudioComponent extends SessionPart {
         }
         File modulesDir = new File(workingDir, "modules");
         File stamp = new File(modulesDir, ".bundle");
+        File apkStamp = new File(workingDir, ".apk-stamp");
         String have = FileUtils.readString(stamp);
-        String want = BUNDLE_STAMP + "-" + bundleChecksum();
-        if (!new File(modulesDir, "arm64/module-aaudio-sink.so").isFile()
-                || !new File(modulesDir, "arm64/module-directaudio-native-sink.so").isFile()
-                || !new File(workingDir, "pactl").isFile()
-                || have == null || !want.equals(have.trim())) {
-            Log.i(TAG, "unpacking pulseaudio.tzst (" + want + "; had " + have + ")");
-            FileUtils.delete(modulesDir);
-            if (TarZst.extractAsset(app(), "pulseaudio.tzst", workingDir)) {
-                FileUtils.writeString(stamp, want);
-            } else {
-                Log.e(TAG, "pulseaudio.tzst did not unpack");
+        String apkId = apkIdentity();
+        String stampedApk = FileUtils.readString(apkStamp);
+        boolean intact = new File(modulesDir, "arm64/module-aaudio-sink.so").isFile()
+                && new File(modulesDir, "arm64/module-directaudio-native-sink.so").isFile()
+                && new File(workingDir, "pactl").isFile()
+                && have != null && have.trim().startsWith(BUNDLE_STAMP + "-");
+        boolean fastPath = intact && !apkId.isEmpty()
+                && apkId.equals(stampedApk == null ? null : stampedApk.trim());
+        if (fastPath) {
+            Log.i(TAG, "pulseaudio bundle up to date (" + have.trim() + ")");
+        } else {
+            String want = BUNDLE_STAMP + "-" + bundleChecksum();
+            if (!intact || have == null || !want.equals(have.trim())) {
+                Log.i(TAG, "unpacking pulseaudio.tzst (" + want + "; had " + have + ")");
+                FileUtils.delete(modulesDir);
+                apkStamp.delete();
+                if (TarZst.extractAsset(app(), "pulseaudio.tzst", workingDir)) {
+                    FileUtils.writeString(stamp, want);
+                    if (!apkId.isEmpty()) FileUtils.writeString(apkStamp, apkId);
+                } else {
+                    Log.e(TAG, "pulseaudio.tzst did not unpack");
+                }
+            } else if (!apkId.isEmpty()) {
+                FileUtils.writeString(apkStamp, apkId);
             }
         }
         File pactl = new File(workingDir, "pactl");

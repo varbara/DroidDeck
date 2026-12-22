@@ -208,7 +208,8 @@ dd_components() {
     }
   ' "$cm_list")
   local cm_rows=() cm_files=() row h p
-  local -A cm_sums=()
+  local -A cm_sums=() cm_cache=() cm_stats=() cm_invalid=()
+  local cm_cache_file="$cm_dir/verify-cache-${cm_tool}-${cm_build}.tsv"
   while IFS=$'\\t' read -r scope t want comp rel sum src; do
     [ -n "$scope" ] || continue
     # The selected system PowerVR runtime supplies DXVK at launch. Keep saved selections
@@ -220,15 +221,44 @@ dd_components() {
     cm_rows+=("$comp"$'\\t'"$rel"$'\\t'"$sum"$'\\t'"$src")
     [ "$src" != "-" ] && [ -f "$base/$rel" ] && cm_files+=("$base/$rel")
   done <<< "$cm_selected"
+  if [ -f "$cm_cache_file" ]; then
+    while IFS=$'\\t' read -r cm_p cm_s cm_m cm_h; do
+      [ -n "$cm_p" ] && [ -n "$cm_h" ] && cm_cache["$cm_p"]="$cm_s"$'\\t'"$cm_m"$'\\t'"$cm_h"
+    done < "$cm_cache_file"
+  fi
   if [ ${#cm_files[@]} -gt 0 ]; then
-    while read -r h p; do cm_sums["$p"]=$h; done < <(sha256sum -- "${cm_files[@]}" 2>/dev/null)
+    while IFS=$'\\t' read -r cm_s cm_m cm_p; do
+      [ -n "$cm_p" ] && cm_stats["$cm_p"]="$cm_s"$'\\t'"$cm_m"
+    done < <(stat -c $'%s\\t%Y\\t%n' -- "${cm_files[@]}" 2>/dev/null)
+  fi
+  local cm_to_hash=() cm_cache_dirty=0
+  for p in "${cm_files[@]}"; do
+    [ -n "${cm_stats[$p]:-}" ] || continue
+    if [ -n "${cm_cache[$p]:-}" ]; then
+      IFS=$'\\t' read -r cm_cs cm_cm cm_ch <<< "${cm_cache[$p]}"
+      if [ -n "$cm_ch" ] && [ "${cm_cs}"$'\\t'"${cm_cm}" = "${cm_stats[$p]}" ]; then
+        cm_sums["$p"]=$cm_ch
+        continue
+      fi
+    fi
+    cm_to_hash+=("$p")
+  done
+  if [ ${#cm_to_hash[@]} -gt 0 ]; then
+    cm_cache_dirty=1
+    while read -r h p; do cm_sums["$p"]=$h; done < <(sha256sum -- "${cm_to_hash[@]}" 2>/dev/null)
   fi
   for row in "${cm_rows[@]}"; do
     IFS=$'\\t' read -r comp rel sum src <<< "$row"
     cm_checked=$((cm_checked + 1))
     f="$base/$rel"
     if [ "$src" = "-" ]; then
-      if [ -e "$f" ]; then rm -f "$f" && cm_fixed=$((cm_fixed + 1)); fi
+      if [ -e "$f" ]; then
+        if rm -f "$f"; then
+          cm_fixed=$((cm_fixed + 1))
+          cm_invalid["$f"]=1
+          cm_cache_dirty=1
+        fi
+      fi
       continue
     fi
     if [ -f "$f" ] && [ "${cm_sums[$f]:-}" = "$sum" ]; then continue; fi
@@ -239,8 +269,29 @@ dd_components() {
     mkdir -p "$(dirname "$f")"
     cp -f "$src" "$f.dd-new" && mv -f "$f.dd-new" "$f" || continue
     case "$rel" in *.so) chmod 755 "$f" ;; *) chmod 644 "$f" ;; esac
+    cm_invalid["$f"]=1
+    cm_cache_dirty=1
     cm_fixed=$((cm_fixed + 1))
   done
+  if [ ${#cm_files[@]} -gt 0 ] && { [ "$cm_cache_dirty" = 1 ] || [ ! -f "$cm_cache_file" ]; }; then
+    local cm_cache_lines=() cm_cm_st cm_cm_h
+    for p in "${cm_files[@]}"; do
+      [ -n "${cm_invalid[$p]:-}" ] && continue
+      cm_cm_st="${cm_stats[$p]:-}"
+      cm_cm_h="${cm_sums[$p]:-}"
+      [ -n "$cm_cm_st" ] && [ -n "$cm_cm_h" ] || continue
+      cm_cache_lines+=("$p"$'\\t'"${cm_cm_st%%$'\\t'*}"$'\\t'"${cm_cm_st#*$'\\t'}"$'\\t'"$cm_cm_h")
+    done
+    if [ ${#cm_cache_lines[@]} -gt 0 ]; then
+      if printf '%s\\n' "${cm_cache_lines[@]}" > "$cm_cache_file.tmp.$$" 2>/dev/null; then
+        mv -f "$cm_cache_file.tmp.$$" "$cm_cache_file" 2>/dev/null || rm -f "$cm_cache_file.tmp.$$" 2>/dev/null
+      else
+        rm -f "$cm_cache_file.tmp.$$" 2>/dev/null
+      fi
+    else
+      rm -f "$cm_cache_file" 2>/dev/null
+    fi
+  fi
   [ "$cm_checked" -gt 0 ] && echo "droiddeck-proton: components: checked $cm_checked file(s) in $cm_tool for app $cm_app" >&2
   if [ "$cm_fixed" -gt 0 ]; then
     echo "droiddeck-proton: components: re-applied $cm_fixed of $cm_checked file(s) in $cm_tool before this launch" >&2

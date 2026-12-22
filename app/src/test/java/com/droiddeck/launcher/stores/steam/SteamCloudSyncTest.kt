@@ -5,6 +5,7 @@ import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.session.GameEnvironmentStore
 import com.droiddeck.launcher.session.ProtonDefault
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,5 +84,17 @@ class SteamCloudSyncTest {
         assertEquals(userNewer.lastModified(), File(gseRemote, "user-wins.sav").lastModified())
         assertEquals("user-new", File(gseRemote, "from-user.sav").readText())
         assertEquals(userSource.lastModified(), File(gseRemote, "from-user.sav").lastModified())
+    }
+
+    @Test
+    fun awaitingWithNoPendingPrelaunchSyncReturnsImmediately() {
+        assertFalse(SteamCloudSync.awaitPreLaunchSync(4_000L))
+        assertFalse(SteamCloudSync.awaitPreLaunchSync())
+    }
+
+    @Test
+    fun invalidAppIdDoesNotStartPrelaunchSync() {
+        SteamCloudSync.beginPreLaunchSync(context, 0)
+        assertFalse(SteamCloudSync.awaitPreLaunchSync(1_000L))
     }
 }
