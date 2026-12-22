@@ -316,7 +316,7 @@ dd_shared_prefix() {
   [ "$appid" != "0" ] || return 0
   tool=${base##*/}
   DD_SP_APPID="$appid" DD_SP_DATA="$data" DD_SP_TOOL="$tool" python3 - <<'PY' || true
-import filecmp, json, os, re, shutil, sys
+import filecmp, json, os, re, shutil, subprocess, sys
 appid = os.environ.get("DD_SP_APPID", "")
 data = os.environ.get("DD_SP_DATA", "")
 tool = os.environ.get("DD_SP_TOOL", "")
@@ -434,7 +434,11 @@ for subdir in save_subdirs:
             pass
 old_drive = os.path.join(old_pfx, "drive_c")
 shared_drive = os.path.join(shared_pfx, "drive_c")
-hl_marker_name = ".dd-shared-hl-v2"
+DEDUPE_SRC = '''
+import filecmp, json, os
+hl_marker_name = ".dd-shared-hl-v3"
+hl_subtrees = ("windows/system32", "windows/syswow64", "windows/mono", "windows/gecko", "windows/winsxs")
+mutable_ext = (".reg", ".log", ".ini", ".tmp", ".lock", ".vdf", ".acf")
 
 def dir_mtime(path):
     candidate = os.path.join(path, "windows", "system32")
@@ -445,63 +449,70 @@ def dir_mtime(path):
     except OSError:
         return 0
 
-def dedupe_drive(game_data, shared_drive, slug, save_subdirs):
-    game_drive = os.path.join(game_data, "pfx", "drive_c")
-    if not os.path.isdir(game_drive) or not os.path.isdir(shared_drive):
-        return
+def marker_current(game_data, shared_drive, slug):
     marker_path = os.path.join(game_data, hl_marker_name)
-    win_mtime = dir_mtime(game_drive)
-    shared_mtime = dir_mtime(shared_drive)
     try:
         with open(marker_path, encoding="utf-8") as f:
             state = json.load(f)
     except (OSError, ValueError, AttributeError):
-        state = None
-    if (isinstance(state, dict) and state.get("shared") == slug and
-            isinstance(state.get("win_mtime"), int) and not isinstance(state.get("win_mtime"), bool) and
-            isinstance(state.get("shared_mtime"), int) and not isinstance(state.get("shared_mtime"), bool) and
-            state.get("win_mtime") == win_mtime and state.get("shared_mtime") == shared_mtime):
+        return False
+    if not isinstance(state, dict) or state.get("shared") != slug:
+        return False
+    win_mtime = state.get("win_mtime")
+    shared_mtime = state.get("shared_mtime")
+    if (not isinstance(win_mtime, int) or isinstance(win_mtime, bool) or
+            not isinstance(shared_mtime, int) or isinstance(shared_mtime, bool)):
+        return False
+    game_drive = os.path.join(game_data, "pfx", "drive_c")
+    return win_mtime == dir_mtime(game_drive) and shared_mtime == dir_mtime(shared_drive)
+
+def dedupe_drive(game_data, shared_drive, slug, save_subdirs):
+    game_drive = os.path.join(game_data, "pfx", "drive_c")
+    if not os.path.isdir(game_drive) or not os.path.isdir(shared_drive):
         return
-    skip_dirs = {os.path.normpath(os.path.join("users", "steamuser", s)) for s in save_subdirs}
-    skip_dirs.update({os.path.normpath("Program Files (x86)/Steam"), os.path.normpath("Program Files/Steam")})
-    mutable_ext = (".reg", ".log", ".ini", ".tmp", ".lock", ".vdf", ".acf")
-    for dirpath, dirnames, filenames in os.walk(game_drive):
-        rel_dir = os.path.relpath(dirpath, game_drive)
-        kept = []
-        for d in dirnames:
-            full = os.path.join(dirpath, d)
-            rel = os.path.normpath(d if rel_dir == "." else os.path.join(rel_dir, d))
-            if rel in skip_dirs or os.path.islink(full):
-                continue
-            kept.append(d)
-        dirnames[:] = kept
-        for name in filenames:
-            if name.lower().endswith(mutable_ext):
-                continue
-            dst = os.path.join(dirpath, name)
-            if os.path.islink(dst):
-                continue
-            rel = os.path.normpath(name if rel_dir == "." else os.path.join(rel_dir, name))
-            src = os.path.join(shared_drive, rel)
-            if os.path.islink(src) or not os.path.isfile(src):
-                continue
-            tmp = dst + ".dd-hl-tmp"
-            try:
-                ss = os.stat(src)
-                ds = os.lstat(dst)
-                if ss.st_dev != ds.st_dev or ss.st_ino == ds.st_ino or ds.st_size <= 0 or ss.st_size != ds.st_size:
+    if marker_current(game_data, shared_drive, slug):
+        return
+    marker_path = os.path.join(game_data, hl_marker_name)
+    for subdir in hl_subtrees:
+        game_root = os.path.join(game_drive, subdir)
+        shared_root = os.path.join(shared_drive, subdir)
+        if (not os.path.isdir(game_root) or not os.path.isdir(shared_root) or
+                os.path.islink(game_root) or os.path.islink(shared_root)):
+            continue
+        for dirpath, dirnames, filenames in os.walk(game_root):
+            rel_dir = os.path.relpath(dirpath, game_drive)
+            kept = []
+            for d in dirnames:
+                if not os.path.islink(os.path.join(dirpath, d)):
+                    kept.append(d)
+            dirnames[:] = kept
+            for name in filenames:
+                if name.lower().endswith(mutable_ext):
                     continue
-                if not filecmp.cmp(src, dst, shallow=False):
+                dst = os.path.join(dirpath, name)
+                if os.path.islink(dst):
                     continue
-                if os.path.lexists(tmp):
-                    os.unlink(tmp)
-                os.link(src, tmp)
-                os.replace(tmp, dst)
-            except OSError:
+                rel = os.path.join(rel_dir, name)
+                src = os.path.join(shared_drive, rel)
+                if os.path.islink(src) or not os.path.isfile(src):
+                    continue
+                tmp = dst + ".dd-hl-tmp"
                 try:
-                    os.unlink(tmp)
+                    ss = os.stat(src)
+                    ds = os.lstat(dst)
+                    if ss.st_dev != ds.st_dev or ss.st_ino == ds.st_ino or ds.st_size <= 0 or ss.st_size != ds.st_size:
+                        continue
+                    if not filecmp.cmp(src, dst, shallow=False):
+                        continue
+                    if os.path.lexists(tmp):
+                        os.unlink(tmp)
+                    os.link(src, tmp)
+                    os.replace(tmp, dst)
                 except OSError:
-                    pass
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
     tmp_marker = marker_path + ".tmp"
     try:
         with open(tmp_marker, "w", encoding="utf-8") as f:
@@ -513,10 +524,22 @@ def dedupe_drive(game_data, shared_drive, slug, save_subdirs):
             os.unlink(tmp_marker)
         except OSError:
             pass
-
-if os.path.isdir(old_drive) and os.path.isdir(shared_drive):
-    dedupe_drive(data, shared_drive, slug, save_subdirs)
-    compat_root = os.path.dirname(data)
+'''
+exec(DEDUPE_SRC, globals())
+SIBLING_SWEEP_SRC = '''
+import fcntl, sys
+compat_root, shared_drive, slug, appid = sys.argv[1:5]
+try:
+    lock_file = open(os.path.join(compat_root, ".dd-shared-hl.lock"), "a+")
+except OSError:
+    sys.exit(0)
+try:
+    try:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(0)
+    if not os.path.isdir(shared_drive):
+        sys.exit(0)
     try:
         entries = os.listdir(compat_root)
     except OSError:
@@ -525,10 +548,39 @@ if os.path.isdir(old_drive) and os.path.isdir(shared_drive):
         if entry == "0" or entry == appid or entry.startswith("shared-") or not entry.isdigit():
             continue
         other = os.path.join(compat_root, entry)
-        if os.path.abspath(other) == os.path.abspath(data):
-            continue
         if os.path.isdir(os.path.join(other, "pfx", "drive_c")):
-            dedupe_drive(other, shared_drive, slug, save_subdirs)
+            dedupe_drive(other, shared_drive, slug, ())
+finally:
+    lock_file.close()
+'''
+
+def sibling_pending(compat_root, shared_drive, slug, appid):
+    try:
+        entries = os.listdir(compat_root)
+    except OSError:
+        return False
+    for entry in entries:
+        if entry == "0" or entry == appid or entry.startswith("shared-") or not entry.isdigit():
+            continue
+        other = os.path.join(compat_root, entry)
+        if not os.path.isdir(os.path.join(other, "pfx", "drive_c")):
+            continue
+        if not marker_current(other, shared_drive, slug):
+            return True
+    return False
+
+if os.path.isdir(old_drive) and os.path.isdir(shared_drive):
+    dedupe_drive(data, shared_drive, slug, save_subdirs)
+    compat_root = os.path.dirname(data)
+    if sibling_pending(compat_root, shared_drive, slug, appid):
+        try:
+            subprocess.Popen(
+                [sys.executable, "-c", DEDUPE_SRC + SIBLING_SWEEP_SRC,
+                 compat_root, shared_drive, slug, appid],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        except OSError:
+            pass
 PY
 }
 """
