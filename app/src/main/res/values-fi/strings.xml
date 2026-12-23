@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">Sovellukset eivät voi käyttää tämän laitteen NPU:ta</string>
     <string name="lsfg_npu_dll">Tämä Lossless Scaling -versio ei toimi NPU:n kanssa</string>
     <string name="lsfg_npu_failed">NPU-moottori ei käynnistynyt</string>
+    <string name="lsfg_model_hint">Lossless Scalingin uudempi ruutujen generointimalli, jossa on vähemmän haamukuvia nopeassa liikkeessä. Koskee kaikkia pelejä. Toimii vain näytönohjaimella.</string>
+    <string name="lsfg_model_needs_update">Vaatii Lossless Scaling 3.3:n tai uudemman. Päivitä se Steamissa.</string>
     <string name="hud_fg_unsupported">%1$s: ei tuettu</string>
     <string name="hud_fg_failed">%1$s: moottori epäonnistui</string>
     <string name="hud_fg_needs_lossless">%1$s: vaatii Lossless Scalingin</string>

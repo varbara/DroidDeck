@@ -66,6 +66,29 @@ class FrameGenTest {
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_DDFG, 4), FrameGen.mode(context))
     }
 
+    @Test fun lsfgModelDefaultsToLsfg31() {
+        assertEquals(FrameGen.LSFG_MODEL_31, FrameGen.lsfgModel(context))
+    }
+
+    @Test fun lsfgModelStaysGlobalAcrossGameProfiles() {
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
+        FrameGen.setForGame(context, "42", FrameGen.Mode(FrameGen.ENGINE_LSFG, 3))
+        FrameGen.clearGlobal(context)
+        assertEquals(FrameGen.LSFG_MODEL_4, FrameGen.lsfgModel(context))
+    }
+
+    @Test fun anUnknownLsfgModelFallsBackToLsfg31() {
+        context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit().putInt("lsfg_model", 7).commit()
+        assertEquals(FrameGen.LSFG_MODEL_31, FrameGen.lsfgModel(context))
+    }
+
+    @Test fun lsfg4HidesTheNpuTag() {
+        val mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true)
+        assertTrue(FrameGen.label(context, mode).endsWith(" · NPU"))
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
+        assertFalse(FrameGen.label(context, mode).contains("NPU"))
+    }
+
     @Test fun aSavedWinFgChoiceBecomesDdFg() {
         context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit()
             .putString("engine", "winfg").putInt("multiplier", 2).commit()

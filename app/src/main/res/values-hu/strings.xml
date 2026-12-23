@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">Az alkalmazások nem használhatják az eszköz NPU-ját</string>
     <string name="lsfg_npu_dll">A Lossless Scaling ezen verziója nem működik az NPU-val</string>
     <string name="lsfg_npu_failed">Az NPU-motor nem indult el</string>
+    <string name="lsfg_model_hint">A Lossless Scaling újabb képkocka-generáló modellje, kevesebb szellemképpel gyors mozgásnál. Minden játékra vonatkozik. Csak a GPU-n fut.</string>
+    <string name="lsfg_model_needs_update">Lossless Scaling 3.3 vagy újabb szükséges. Frissítsd a Steamben.</string>
     <string name="hud_fg_unsupported">%1$s: nem támogatott</string>
     <string name="hud_fg_failed">%1$s: a motor hibát jelzett</string>
     <string name="hud_fg_needs_lossless">%1$s: a Lossless Scaling szükséges</string>

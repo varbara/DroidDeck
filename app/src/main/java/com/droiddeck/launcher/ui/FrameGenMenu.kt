@@ -26,7 +26,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +60,7 @@ import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 import com.droiddeck.launcher.gpu.LsfgNpu
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.wayland.WaylandCompositor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -85,6 +88,13 @@ internal fun FrameGenMenu(
     val context = LocalContext.current
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
     var editingCustomTarget by remember { mutableStateOf(false) }
+    var lsfgModel by remember(context) { mutableStateOf(FrameGen.lsfgModel(context)) }
+    val pickModel: (Int) -> Unit = { model ->
+        FrameGen.setLsfgModel(context, model)
+        lsfgModel = model
+        if (sessionHost != null) WaylandCompositor.nativeSetLsfgModel(model)
+    }
+    val lsfg4 = lsfgModel == FrameGen.LSFG_MODEL_4
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
@@ -132,7 +142,8 @@ internal fun FrameGenMenu(
                 Text(if (customActive) stringResource(R.string.frame_gen_adaptive_custom_value, mode.target)
                 else stringResource(R.string.frame_gen_adaptive_custom))
             }
-            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
+            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgModelRow(lsfgModel, lossless.ready, pickModel)
+            if (selectedEngine == FrameGen.ENGINE_LSFG && !lsfg4) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
                 Text(
                     need,
@@ -302,7 +313,8 @@ internal fun FrameGenMenu(
             }
         }
 
-        if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
+        if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgModelRow(lsfgModel, lossless.ready, pickModel)
+        if (selectedEngine == FrameGen.ENGINE_LSFG && !lsfg4) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
 
         if (sessionHost == null && selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
             Text(need, color = colors.onSurfaceVariant,
@@ -336,6 +348,29 @@ internal fun FrameGenMenu(
     ) { target ->
         editingCustomTarget = false
         onPick(FrameGen.Mode(FrameGen.ENGINE_LSFG, target = target))
+    }
+}
+
+@Composable
+private fun LsfgModelRow(model: Int, losslessReady: Boolean, onPick: (Int) -> Unit) {
+    val context = LocalContext.current
+    var cacheChanges by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) {
+        val stop = Lossless.watchCache(context.applicationContext) { cacheChanges++ }
+        onDispose { stop() }
+    }
+    var available by remember(losslessReady) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(losslessReady, cacheChanges) {
+        available = withContext(Dispatchers.IO) { Lossless.hasLsfg4(context.applicationContext) }
+    }
+    val on = model == FrameGen.LSFG_MODEL_4
+    val title = stringResource(R.string.lsfg_model_title)
+    val hint = stringResource(if (available == false && losslessReady) R.string.lsfg_model_needs_update else R.string.lsfg_model_hint)
+    SettingsRow(title, hint) {
+        ToggleSwitch(
+            on, enabled = available == true || on, label = title,
+            modifier = Modifier.testTag("setting-lsfg-model"),
+        ) { checked -> onPick(if (checked) FrameGen.LSFG_MODEL_4 else FrameGen.LSFG_MODEL_31) }
     }
 }
 

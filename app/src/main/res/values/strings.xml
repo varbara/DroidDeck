@@ -98,6 +98,9 @@
     <string name="lsfg_npu_unavailable">Apps can\'t use this device\'s NPU</string>
     <string name="lsfg_npu_dll">This version of Lossless Scaling doesn\'t work with the NPU</string>
     <string name="lsfg_npu_failed">The NPU engine didn\'t start</string>
+    <string name="lsfg_model_title" translatable="false">LSFG 4</string>
+    <string name="lsfg_model_hint">Lossless Scaling\'s newer frame generation model, with less ghosting in fast motion. Applies to all games. Runs on the GPU only.</string>
+    <string name="lsfg_model_needs_update">Needs Lossless Scaling 3.3 or later. Update it in Steam.</string>
     <string name="hud_fg_unsupported">%1$s: unsupported</string>
     <string name="hud_fg_failed">%1$s: engine failed</string>
     <string name="hud_fg_needs_lossless">%1$s: needs Lossless Scaling</string>

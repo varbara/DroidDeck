@@ -479,6 +479,7 @@ public final class WaylandCompositor {
     public static native void nativeSetFrameGenTuning(float flowScale, float refreshHz);
 
     public static native void nativeSetDdFgTuning(int model, int perfPreset);
+    public static native void nativeSetLsfgModel(int model);
 
     public static native int nativeFrameGenProblem();
     public static native String nativeFrameGenCapsReason();

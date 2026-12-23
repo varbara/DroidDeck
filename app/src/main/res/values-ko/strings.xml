@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">앱에서 이 기기의 NPU를 사용할 수 없습니다</string>
     <string name="lsfg_npu_dll">이 버전의 Lossless Scaling은 NPU와 함께 작동하지 않습니다</string>
     <string name="lsfg_npu_failed">NPU 엔진이 시작되지 않았습니다</string>
+    <string name="lsfg_model_hint">Lossless Scaling의 새로운 프레임 생성 모델로, 빠른 움직임에서 잔상이 적습니다. 모든 게임에 적용됩니다. GPU에서만 실행됩니다.</string>
+    <string name="lsfg_model_needs_update">Lossless Scaling 3.3 이상이 필요합니다. Steam에서 업데이트하세요.</string>
     <string name="hud_fg_unsupported">%1$s: 지원되지 않음</string>
     <string name="hud_fg_failed">%1$s: 엔진 실패</string>
     <string name="hud_fg_needs_lossless">%1$s: Lossless Scaling 필요</string>

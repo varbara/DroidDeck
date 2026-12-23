@@ -63,6 +63,8 @@
     <string name="lsfg_npu_unavailable">应用无法使用此设备的 NPU</string>
     <string name="lsfg_npu_dll">此版本的 Lossless Scaling 不支持 NPU</string>
     <string name="lsfg_npu_failed">NPU 引擎未能启动</string>
+    <string name="lsfg_model_hint">Lossless Scaling 较新的帧生成模型，快速运动时重影更少。适用于所有游戏。仅在 GPU 上运行。</string>
+    <string name="lsfg_model_needs_update">需要 Lossless Scaling 3.3 或更高版本。请在 Steam 中更新。</string>
     <string name="hud_fg_unsupported">%1$s：不支持</string>
     <string name="hud_fg_failed">%1$s：引擎失败</string>
     <string name="hud_fg_needs_lossless">%1$s：需要 Lossless Scaling</string>
