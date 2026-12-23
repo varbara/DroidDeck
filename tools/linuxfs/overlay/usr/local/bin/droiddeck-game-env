@@ -289,6 +289,12 @@ def supergiant_dotnet_reporter(game):
 
 
 @fix
+def breath_of_fire_iv_dinput(game):
+    if game.stem == "bof4":
+        return {"WINEDLLOVERRIDES": "ddraw=n,b;dinput=n,b;dinput8=n,b"}, [], "Breath of Fire IV: builtin ddraw/dinput"
+
+
+@fix
 def deep_rock_gdk_raytracing(game):
     if game.stem == "fsd-wingdk-shipping" and not any(game.has_arg(arg) for arg in ("-raytracing", "-noraytracing")):
         return {}, ["-noraytracing", "-ini:Engine:[/Script/Engine.RendererSettings]:r.RayTracing=False"], "Deep Rock Galactic GDK: ray tracing off (D3D12 pipeline creation fails on Thor)"
@@ -2221,6 +2227,23 @@ def record_replay_env(env):
             print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
 
 
+def dxvk_state_cache(env):
+    if "DXVK_STATE_CACHE_PATH" in env:
+        return None
+    shader = env.get("STEAM_COMPAT_SHADER_PATH", "").strip() or env.get("MESA_SHADER_CACHE_DIR", "").strip()
+    if not shader:
+        return None
+    path = os.path.join(shader, "dxvk-state")
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError as error:
+        print("droiddeck-game-env: DXVK state cache folder not created (%s)" % error, file=sys.stderr)
+        return None
+    env.setdefault("DXVK_STATE_CACHE", "1")
+    env["DXVK_STATE_CACHE_PATH"] = path
+    return "DXVK state cache in %s" % path
+
+
 class SystemGraphicsError(ValueError):
     pass
 
@@ -2738,6 +2761,9 @@ def main():
             env = apply_game_debug_logs(env, config, debug_dir)
             if env is not before_debug:
                 print("droiddeck-game-env: game debug logs enabled for this launch", file=sys.stderr)
+            note = dxvk_state_cache(env)
+            if note:
+                print("droiddeck-game-env: " + note, file=sys.stderr)
         if gl_default and env.get("vblank_mode") == "0":
             print("droiddeck-game-env: OpenGL does not wait for the screen refresh (vblank_mode=0)", file=sys.stderr)
     if app_id and len(command) > 1 and command[1] == "waitforexitandrun":

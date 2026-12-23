@@ -354,6 +354,46 @@ class SupergiantDotnetReporterTest(unittest.TestCase):
         self.assertIsNone(MODULE["supergiant_dotnet_reporter"](game))
 
 
+class DxvkStateCacheTest(unittest.TestCase):
+    def test_uses_steam_shader_folder_and_creates_the_state_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "steam"
+            mesa = Path(tmp) / "mesa"
+            env = {"STEAM_COMPAT_SHADER_PATH": str(steam), "MESA_SHADER_CACHE_DIR": str(mesa)}
+            MODULE["dxvk_state_cache"](env)
+            expected = os.path.join(str(steam), "dxvk-state")
+            self.assertEqual(env["DXVK_STATE_CACHE"], "1")
+            self.assertEqual(env["DXVK_STATE_CACHE_PATH"], expected)
+            self.assertTrue(os.path.isdir(expected))
+            self.assertFalse(os.path.exists(os.path.join(str(mesa), "dxvk-state")))
+
+    def test_falls_back_to_mesa_shader_cache_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mesa = Path(tmp) / "mesa"
+            env = {"MESA_SHADER_CACHE_DIR": str(mesa)}
+            MODULE["dxvk_state_cache"](env)
+            expected = os.path.join(str(mesa), "dxvk-state")
+            self.assertEqual(env["DXVK_STATE_CACHE"], "1")
+            self.assertEqual(env["DXVK_STATE_CACHE_PATH"], expected)
+            self.assertTrue(os.path.isdir(expected))
+
+    def test_user_choices_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"STEAM_COMPAT_SHADER_PATH": tmp, "DXVK_STATE_CACHE_PATH": "/custom/state"}
+            MODULE["dxvk_state_cache"](env)
+            self.assertEqual(env["DXVK_STATE_CACHE_PATH"], "/custom/state")
+            self.assertNotIn("DXVK_STATE_CACHE", env)
+            env = {"STEAM_COMPAT_SHADER_PATH": tmp, "DXVK_STATE_CACHE": "0"}
+            MODULE["dxvk_state_cache"](env)
+            self.assertEqual(env["DXVK_STATE_CACHE"], "0")
+            self.assertEqual(env["DXVK_STATE_CACHE_PATH"], os.path.join(tmp, "dxvk-state"))
+
+    def test_no_shader_folder_leaves_the_environment_alone(self):
+        env = {}
+        MODULE["dxvk_state_cache"](env)
+        self.assertEqual(env, {})
+
+
 class DeathStrandingAllocatorTest(unittest.TestCase):
     def make_exe(self, name="ds.exe", size=None, window=None, tail=None):
         folder = tempfile.mkdtemp()
@@ -2471,6 +2511,21 @@ class GameEnvironmentTest(unittest.TestCase):
                 (Path(tmp) / name).touch()
             env = MODULE["engine_fixes"](str(Path(tmp) / "Game.exe"), [])[0]
             self.assertEqual(env["WINEDLLOVERRIDES"], "libsentry.windows.release.x86_64=d;d3dgear64=d")
+
+    def test_breath_of_fire_iv_gets_builtin_ddraw_and_dinput(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            for name in ("bof4.exe", "other.exe"):
+                (game / name).touch()
+            env, extra, notes = MODULE["engine_fixes"](str(game / "BOF4.EXE"), [])
+            self.assertEqual((env, extra), ({"WINEDLLOVERRIDES": "ddraw=n,b;dinput=n,b;dinput8=n,b"}, []))
+            self.assertTrue(notes)
+            self.assertEqual(MODULE["engine_fixes"](str(game / "other.exe"), []), ({}, [], []))
+            shown = MODULE["apply_config"]({"WINEDLLOVERRIDES": "user=n,b"}, {"version": 1}, "42", env)
+            self.assertEqual(shown["WINEDLLOVERRIDES"], "user=n,b;ddraw=n,b;dinput=n,b;dinput8=n,b")
+            config = {"version": 1, "games": {"42": {"WINEDLLOVERRIDES": "user=n,b"}}}
+            shown = MODULE["apply_config"]({}, config, "42", env)
+            self.assertEqual(shown["WINEDLLOVERRIDES"], "ddraw=n,b;dinput=n,b;dinput8=n,b;user=n,b")
 
     def test_black_ops_iii_and_dark_souls_remastered_skip_protonfixes(self):
         for exe in ("/game/Call of Duty Black Ops III/BlackOps3.exe", "/game/DARK SOULS REMASTERED/DarkSoulsRemastered.exe"):
