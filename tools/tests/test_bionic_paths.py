@@ -108,6 +108,17 @@ class ToolArguments(unittest.TestCase):
         result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
         self.assertIn('DROIDDECK_NO_STEAM=1', result.stdout.splitlines())
 
+    def test_the_idle_yield_sleep_is_on_unless_the_player_sets_it(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        line = re.search(r'^export WINE_SLEEP0_THROTTLE=.*$', text, re.M).group(0)
+        for given, expected in (({}, '1500,50,10,500'), ({'WINE_SLEEP0_THROTTLE': '0'}, '0')):
+            with self.subTest(given=given):
+                env = dict(PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', **given)
+                script = block + '\n' + line + '\nprintf "%s" "$WINE_SLEEP0_THROTTLE"\n'
+                result = subprocess.run(['sh', '-c', script], env=env, text=True, capture_output=True, check=True)
+                self.assertEqual(expected, result.stdout)
+
 
 def lsteamclient(**env):
     text = LAUNCH.read_text()

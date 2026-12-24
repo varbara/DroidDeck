@@ -40,4 +40,10 @@ class GameThreadHintsTest {
         assertFalse(GameThreadHints.holdsPace(105.0, 120.0))
         assertFalse(GameThreadHints.holdsPace(3.0, 120.0))
     }
+
+    @Test fun `threads are rarely scanned while a game holds pace and nothing is boosted`() {
+        assertTrue((0..9).all { GameThreadHints.scanDue(it, emptySet()) })
+        assertEquals(listOf(10, 20, 30), (10..35).filter { GameThreadHints.scanDue(it, emptySet()) })
+        assertTrue(GameThreadHints.scanDue(13, setOf(42)))
+    }
 }
