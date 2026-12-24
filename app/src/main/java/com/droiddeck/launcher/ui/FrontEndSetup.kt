@@ -312,18 +312,27 @@ internal fun SetupPanel(
                                     else stringResource(R.string.setup_gpu_unsupported_detail, gpuName)
                                 },
                                 divider = divider || bridgeModeRow,
-                                action = if (s.adreno) null else { {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                action = {
+                                    Column(
+                                        horizontalAlignment = Alignment.End,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
                                         SecondaryButton(
-                                            stringResource(if (s.venus) R.string.setup_gpu_venus_on else R.string.setup_gpu_venus_off),
-                                            enabled = !s.sessionRunning, compact = true, onClick = { a.onVenus(!s.venus) },
+                                            stringResource(R.string.comp_gpu_drivers),
+                                            enabled = !s.sessionRunning, compact = true, onClick = { a.onComponentsTab(GPU_TAB) },
                                         )
-                                        SecondaryButton(
-                                            stringResource(if (s.vkBridge) R.string.setup_gpu_bridge_on else R.string.setup_gpu_bridge_off),
-                                            enabled = !s.sessionRunning, compact = true, onClick = { a.onVkBridge(!s.vkBridge) },
-                                        )
+                                        if (!s.adreno) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            SecondaryButton(
+                                                stringResource(if (s.venus) R.string.setup_gpu_venus_on else R.string.setup_gpu_venus_off),
+                                                enabled = !s.sessionRunning, compact = true, onClick = { a.onVenus(!s.venus) },
+                                            )
+                                            SecondaryButton(
+                                                stringResource(if (s.vkBridge) R.string.setup_gpu_bridge_on else R.string.setup_gpu_bridge_off),
+                                                enabled = !s.sessionRunning, compact = true, onClick = { a.onVkBridge(!s.vkBridge) },
+                                            )
+                                        }
                                     }
-                                } },
+                                },
                             )
                             if (bridgeModeRow) CheckRow(
                                 CheckState.OK,
