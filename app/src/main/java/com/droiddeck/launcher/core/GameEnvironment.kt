@@ -6,6 +6,7 @@ object GameEnvironment {
     data class Config(
         val shared: Map<String, String?> = emptyMap(),
         val games: Map<String, Map<String, String?>> = emptyMap(),
+        val dxvkConfigGames: Map<String, String> = emptyMap(),
     ) {
         fun entries(scope: String) = if (scope.isEmpty()) shared else games[scope].orEmpty()
 

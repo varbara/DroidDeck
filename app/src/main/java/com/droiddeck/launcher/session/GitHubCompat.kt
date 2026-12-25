@@ -27,6 +27,8 @@ object GitHubCompat {
         val gpu: String,
         val driver: String,
         val exportedAt: Long,
+        val store: String = "",
+        val note: String = "",
     )
 
     private fun httpGet(url: String): String {
@@ -47,10 +49,10 @@ object GitHubCompat {
         }
     }
 
-    fun fetchConfigs(scope: String): List<RemoteConfig> {
+    fun fetchConfigs(scope: String, localGpu: String = ""): List<RemoteConfig> {
         val json = JSONObject(httpGet("$RAW_BASE/configs/index.json"))
         val arr = json.optJSONObject("games")?.optJSONArray(scope) ?: return emptyList()
-        val localGpu = runCatching { GpuInfo.detect().name.lowercase() }.getOrDefault("")
+        val gpu = localGpu.trim().ifEmpty { runCatching { GpuInfo.detect().name }.getOrDefault("") }.lowercase()
         return buildList {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -65,29 +67,51 @@ object GitHubCompat {
                         gpu = obj.optString("gpu", ""),
                         driver = obj.optString("driver", ""),
                         exportedAt = obj.optLong("exportedAt", 0L),
+                        store = obj.optString("store", "").trim(),
+                        note = obj.optString("note", "").trim(),
                     ),
                 )
             }
-        }.sortedByDescending { cfg ->
-            val g = cfg.gpu.lowercase()
-            when {
-                localGpu.isNotEmpty() && g == localGpu -> 2
-                localGpu.isNotEmpty() && (g.contains(localGpu) || localGpu.contains(g)) -> 1
-                else -> 0
-            }
-        }
+        }.sortedWith(
+            compareByDescending<RemoteConfig> { cfg ->
+                val g = cfg.gpu.lowercase()
+                when {
+                    gpu.isNotEmpty() && g == gpu -> 2
+                    gpu.isNotEmpty() && (g.contains(gpu) || gpu.contains(g)) -> 1
+                    else -> 0
+                }
+            }.thenByDescending { it.exportedAt },
+        )
     }
 
-    fun downloadAndImport(context: Context, scope: String, path: String): Int {
+    fun downloadConfigJson(path: String): JSONObject {
         require(path.startsWith("configs/") && ".." !in path) { "Invalid config path" }
-        val body = httpGet("$RAW_BASE/$path")
+        return JSONObject(httpGet("$RAW_BASE/$path"))
+    }
+
+    fun importJson(
+        context: Context,
+        scope: String,
+        json: JSONObject,
+        applyLaunchOptions: ((String) -> Unit)? = null,
+    ): Int {
         val tmp = File.createTempFile("dd-compat-", ".json", context.cacheDir)
         return try {
-            tmp.writeText(body, Charsets.UTF_8)
-            GameProfileBackup.import(context, scope, tmp)
+            tmp.writeText(json.toString(2), Charsets.UTF_8)
+            GameProfileBackup.import(context, scope, tmp, applyLaunchOptions)
         } finally {
             tmp.delete()
         }
+    }
+
+    fun downloadAndImport(
+        context: Context,
+        scope: String,
+        path: String,
+        applyLaunchOptions: ((String) -> Unit)? = null,
+    ): Int {
+        val json = downloadConfigJson(path)
+        return importJson(context, scope, json, applyLaunchOptions)
     }
 
     fun copyToClipboard(context: Context, label: String, text: String) {
@@ -95,26 +119,59 @@ object GitHubCompat {
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
-    fun buildConfigIssueIntent(context: Context, gameName: String, scope: String): Intent {
-        val (root, _) = GameProfileBackup.buildConfigJson(context, gameName, scope)
+    private fun storeBadge(store: String): String = when (store.trim().lowercase()) {
+        "steam" -> "Steam"
+        "epic" -> "Epic"
+        "gog" -> "GOG"
+        "ubisoft" -> "Ubisoft"
+        "ea" -> "EA"
+        "custom" -> "Custom"
+        else -> store.trim().replaceFirstChar { it.uppercase() }
+    }
+
+    fun buildConfigIssueIntent(
+        context: Context,
+        gameName: String,
+        scope: String,
+        store: String = "",
+        launchOptions: String = "",
+        note: String = "",
+    ): Intent {
+        val (root, _) = GameProfileBackup.buildConfigJson(context, gameName, scope, store, launchOptions, note)
         val hw = root.optJSONObject("hardware")
         val gpu = hw?.optString("gpu", "").orEmpty()
         val device = hw?.optString("device", "").orEmpty()
+        val cleanStore = store.trim()
+        val cleanNote = note.trim()
         val jsonText = root.toString(2)
         val body = buildString {
             appendLine("### Steam AppID / Scope")
             appendLine(scope)
             appendLine()
+            if (cleanStore.isNotEmpty()) {
+                appendLine("### Store")
+                appendLine(cleanStore)
+                appendLine()
+            }
             appendLine("### Device & GPU")
             appendLine("$device / $gpu".trim(' ', '/'))
             appendLine()
+            if (cleanNote.isNotEmpty()) {
+                appendLine("### Note")
+                appendLine(cleanNote)
+                appendLine()
+            }
             appendLine("### Config JSON")
             appendLine("```json")
             appendLine(jsonText)
             appendLine("```")
         }
         copyToClipboard(context, "DroidDeck Config", body)
-        val title = "[Config] $gameName ($scope)"
+        val title = if (cleanStore.isNotEmpty()) {
+            "[Config][${storeBadge(cleanStore)}] $gameName ($scope)"
+        } else {
+            "[Config] $gameName ($scope)"
+        }
         return issueIntent(title, "config-submission", body, fallbackNote = "Config copied to clipboard — paste below:\n\n```json\n$jsonText\n```")
     }
 

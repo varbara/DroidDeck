@@ -79,6 +79,8 @@ import com.droiddeck.launcher.ui.FrontEndState
 import com.droiddeck.launcher.ui.FrontEndActions
 import com.droiddeck.launcher.frontend.CoverArt
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.frontend.AddedGameEdits
+import com.droiddeck.launcher.frontend.SteamLaunchOptions
 import com.droiddeck.launcher.frontend.GameFiles
 import com.droiddeck.launcher.frontend.GameFileSync
 import com.droiddeck.launcher.frontend.GameLaunchIntent
@@ -577,11 +579,41 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         pickSaveDir.launch(InAppFilePicker.buildDirIntent(this, getString(R.string.main_saves_pick_folder, name, layout.label(this)), GameSaves.savesDir().path))
     }
 
+    private fun storeTag(sg: Library.SteamGame): String = when (sg.source) {
+        Library.SOURCE_STEAM -> "steam"
+        "epic" -> "epic"
+        "gog" -> "gog"
+        "ubisoft" -> "ubisoft"
+        "ea" -> "ea"
+        else -> "custom"
+    }
+
+    private fun readLaunchOptions(sg: Library.SteamGame): String {
+        if (sg.library == Library.ADDED) {
+            val folder = sg.gameFiles ?: return ""
+            return AddedGameEdits.game(this, folder.path)?.launchOptions
+                ?: SessionPrefs.addedGameLaunch(this, folder.path)
+        }
+        return SteamLaunchOptions.current(this, sg.appId).orEmpty()
+    }
+
+    private fun writeLaunchOptions(sg: Library.SteamGame, options: String) {
+        if (sg.library == Library.ADDED) {
+            val folder = sg.gameFiles ?: return
+            AddedGameEdits.setLaunchOptions(this, folder.path, options)
+        } else {
+            val shown = SteamLaunchOptions.current(this, sg.appId).orEmpty()
+            SteamLaunchOptions.set(this, sg.appId, options, shown)
+        }
+    }
+
     private fun exportConfig(sg: Library.SteamGame) {
         val scope = sg.profileKey
         onSavePicked = { dir ->
             saveAction(getString(R.string.main_config_exporting, sg.name)) {
-                val (out, count) = com.droiddeck.launcher.session.GameProfileBackup.export(this, sg.name, scope, dir)
+                val (out, count) = com.droiddeck.launcher.session.GameProfileBackup.export(
+                    this, sg.name, scope, dir, storeTag(sg), readLaunchOptions(sg),
+                )
                 getString(R.string.main_config_exported, count, out.path.removePrefix("/storage/emulated/0/"))
             }
         }
@@ -593,7 +625,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val scope = sg.profileKey
         onSavePicked = { file ->
             saveAction(getString(R.string.main_config_importing, sg.name)) {
-                val count = com.droiddeck.launcher.session.GameProfileBackup.import(this, scope, file)
+                val count = com.droiddeck.launcher.session.GameProfileBackup.import(this, scope, file) {
+                    writeLaunchOptions(sg, it)
+                }
                 getString(R.string.main_config_imported, count, sg.name)
             }
         }
@@ -605,7 +639,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val scope = sg.profileKey
         android.widget.Toast.makeText(this, getString(R.string.community_config_fetching, sg.name), android.widget.Toast.LENGTH_SHORT).show()
         Thread({
-            val result = runCatching { com.droiddeck.launcher.session.GitHubCompat.fetchConfigs(scope) }
+            val localGpu = runCatching { com.droiddeck.launcher.gpu.GpuInfo.detect().name }.getOrDefault("")
+            val result = runCatching { com.droiddeck.launcher.session.GitHubCompat.fetchConfigs(scope, localGpu) }
             ui.post {
                 result.onFailure { err ->
                     android.widget.Toast.makeText(this, getString(R.string.community_config_failed, err.message.orEmpty()), android.widget.Toast.LENGTH_LONG).show()
@@ -614,17 +649,44 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         android.widget.Toast.makeText(this, getString(R.string.community_config_none, sg.name), android.widget.Toast.LENGTH_LONG).show()
                         return@onSuccess
                     }
+                    val local = localGpu.trim().lowercase()
+                    fun matches(gpu: String): Boolean {
+                        val g = gpu.trim().lowercase()
+                        return local.isNotEmpty() && g.isNotEmpty() && (g == local || g.contains(local) || local.contains(g))
+                    }
                     val labels = list.map { cfg ->
-                        listOf(cfg.device, cfg.gpu, cfg.driver).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { cfg.file }
+                        val base = listOf(cfg.device, cfg.gpu, cfg.driver).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { cfg.file }
+                        val withNote = if (cfg.note.isNotBlank()) "$base · ${cfg.note}" else base
+                        if (matches(cfg.gpu)) "★ $withNote" else withNote
                     }.toTypedArray()
                     android.app.AlertDialog.Builder(this)
                         .setTitle(getString(R.string.community_config_pick_title, sg.name))
                         .setItems(labels) { _, which ->
                             val picked = list[which]
-                            saveAction(getString(R.string.community_config_applying)) {
-                                val count = com.droiddeck.launcher.session.GitHubCompat.downloadAndImport(this, scope, picked.path)
-                                getString(R.string.main_config_imported, count, sg.name)
-                            }
+                            Thread({
+                                val downloaded = runCatching { com.droiddeck.launcher.session.GitHubCompat.downloadConfigJson(picked.path) }
+                                ui.post {
+                                    downloaded.onFailure { err ->
+                                        android.widget.Toast.makeText(this, getString(R.string.community_config_failed, err.message.orEmpty()), android.widget.Toast.LENGTH_LONG).show()
+                                    }.onSuccess { json ->
+                                        val preview = runCatching { com.droiddeck.launcher.session.GameProfileBackup.summarize(json) }
+                                            .getOrDefault(json.toString(2))
+                                        android.app.AlertDialog.Builder(this)
+                                            .setTitle(R.string.community_config_preview_title)
+                                            .setMessage(preview)
+                                            .setPositiveButton(R.string.community_config_apply) { _, _ ->
+                                                saveAction(getString(R.string.community_config_applying)) {
+                                                    val count = com.droiddeck.launcher.session.GitHubCompat.importJson(this, scope, json) {
+                                                        writeLaunchOptions(sg, it)
+                                                    }
+                                                    getString(R.string.main_config_imported, count, sg.name)
+                                                }
+                                            }
+                                            .setNegativeButton(android.R.string.cancel, null)
+                                            .show()
+                                    }
+                                }
+                            }, "github-config-download").start()
                         }
                         .setNegativeButton(android.R.string.cancel, null)
                         .show()
@@ -634,9 +696,27 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun shareConfigToGitHub(sg: Library.SteamGame) {
+        val input = EditText(this).apply {
+            hint = getString(R.string.config_note_hint)
+            setSingleLine(true)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.config_note_title)
+            .setView(input)
+            .setPositiveButton(R.string.config_note_share) { _, _ -> openConfigIssue(sg, input.text.toString().trim()) }
+            .setNegativeButton(R.string.config_note_skip) { _, _ -> openConfigIssue(sg, "") }
+            .setNeutralButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun openConfigIssue(sg: Library.SteamGame, note: String) {
         val scope = sg.profileKey
         Thread({
-            val intent = runCatching { com.droiddeck.launcher.session.GitHubCompat.buildConfigIssueIntent(this, sg.name, scope) }
+            val intent = runCatching {
+                com.droiddeck.launcher.session.GitHubCompat.buildConfigIssueIntent(
+                    this, sg.name, scope, storeTag(sg), readLaunchOptions(sg), note,
+                )
+            }
             ui.post {
                 intent.onSuccess {
                     runCatching { startActivity(it) }

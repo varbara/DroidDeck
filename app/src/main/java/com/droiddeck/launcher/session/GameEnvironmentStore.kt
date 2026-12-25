@@ -47,10 +47,20 @@ object GameEnvironmentStore {
             }
         }
         val games = json.optJSONObject("games")
+        val dxvkGames = json.optJSONObject(DXVK_CONFIG_GAMES)
         return GameEnvironment.Config(entries(json.optJSONObject("shared")), buildMap {
             games?.keys()?.forEach { id ->
                 require(id.isNotEmpty() && GameEnvironment.validScope(id))
                 put(id, entries(games.getJSONObject(id)))
+            }
+        }, buildMap {
+            dxvkGames?.keys()?.forEach { id ->
+                require(id.isNotEmpty() && GameEnvironment.validScope(id))
+                val value = dxvkGames.optString(id, "")
+                if (value.isNotEmpty()) {
+                    require(GameEnvironment.validValue(value))
+                    put(id, value)
+                }
             }
         })
     }
@@ -59,10 +69,33 @@ object GameEnvironmentStore {
         fun entries(values: Map<String, String?>) = JSONObject().apply {
             values.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) }
         }
-        return JSONObject().put("version", 1).put("shared", entries(config.shared)).put("games", JSONObject().apply {
+        val root = JSONObject().put("version", 1).put("shared", entries(config.shared)).put("games", JSONObject().apply {
             config.games.forEach { (id, values) -> put(id, entries(values)) }
         })
+        if (config.dxvkConfigGames.isNotEmpty()) {
+            root.put(DXVK_CONFIG_GAMES, JSONObject().apply {
+                config.dxvkConfigGames.forEach { (id, value) -> if (value.isNotEmpty()) put(id, value) }
+            })
+        }
+        return root
     }
+
+    @Synchronized
+    fun setGameDxvkConfig(context: Context, scope: String, value: String?) {
+        require(scope.isNotEmpty() && GameEnvironment.validScope(scope))
+        val normalized = value?.trim()?.takeIf { it.isNotEmpty() }
+        if (normalized != null) require(GameEnvironment.validValue(normalized))
+        val config = read(context)
+        val next = config.dxvkConfigGames.toMutableMap()
+        if (normalized == null) next.remove(scope) else next[scope] = normalized
+        save(context, config.copy(dxvkConfigGames = next))
+    }
+
+    fun publishedDxvkConfig(context: Context, scope: String): String = runCatching {
+        val file = File(LinuxRuntime.rootDir(context), GUEST_FILE)
+        if (!file.isFile) return ""
+        JSONObject(file.readText(Charsets.UTF_8)).optJSONObject(DXVK_CONFIG_GAMES)?.optString(scope, "").orEmpty()
+    }.getOrDefault("")
 
     @Synchronized
     fun save(context: Context, config: GameEnvironment.Config) {
@@ -211,6 +244,9 @@ object GameEnvironmentStore {
             val preset = LowSpecPreset.of(entries[GameEnvironment.LOW_SPEC_PRESET])
             if (preset == LowSpecPreset.Mode.OFF) return@forEach
             gameDxvk.put(scope, LowSpecPreset.mergeDxvk(dxvk, preset))
+        }
+        resolved.dxvkConfigGames.forEach { (scope, value) ->
+            if (scope.isNotEmpty() && GameEnvironment.validScope(scope) && value.isNotBlank()) gameDxvk.put(scope, value)
         }
         if (gameDxvk.length() > 0) json.put(DXVK_CONFIG_GAMES, gameDxvk)
         json.put(

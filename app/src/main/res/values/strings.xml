@@ -643,6 +643,12 @@
     <string name="community_config_pick_title">Community configs for %1$s</string>
     <string name="community_config_applying">Applying community config…</string>
     <string name="community_config_failed">Could not load GitHub configs: %1$s</string>
+    <string name="community_config_preview_title">Preview config</string>
+    <string name="community_config_apply">Apply</string>
+    <string name="config_note_title">Add a note (optional)</string>
+    <string name="config_note_hint">Short tip for other players</string>
+    <string name="config_note_share">Share</string>
+    <string name="config_note_skip">Skip</string>
     <string name="github_opened_clipboard">Opened GitHub (copied to clipboard as backup).</string>
     <string name="share_logs_title">Share logs</string>
     <string name="share_logs_zip">Share .zip archive</string>
