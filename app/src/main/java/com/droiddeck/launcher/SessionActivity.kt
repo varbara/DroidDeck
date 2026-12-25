@@ -7987,6 +7987,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread
             loading.visible = false
+            com.droiddeck.launcher.ui.LauncherPictures.sessionShown(this)
             hud.start()
             memoryHud.start()
             if (started) {
