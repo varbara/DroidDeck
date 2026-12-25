@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.session.SessionState
@@ -48,6 +49,7 @@ class ClockLogComponent(
         var ceiling = ceilingSource(maxSources)
         val power = app().getSystemService(Context.POWER_SERVICE) as? PowerManager
         val time = SimpleDateFormat("HH:mm:ss", Locale.US)
+        val headroom = HeadroomReader()
         try {
             FileWriter(logFile, true).use { w ->
                 w.write("== clocks: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.HARDWARE}), every ${PERIOD_MS / 1000}s\n")
@@ -73,8 +75,8 @@ class ClockLogComponent(
                         if (power != null && Build.VERSION.SDK_INT >= 29) {
                             line.append(" | thermal ${power.currentThermalStatus}")
                             if (Build.VERSION.SDK_INT >= 30) {
-                                val h = power.getThermalHeadroom(10)
-                                if (!h.isNaN()) line.append(String.format(Locale.US, " headroom %.2f", h))
+                                val h = headroom.ask(SystemClock.elapsedRealtime()) { power.getThermalHeadroom(10) }
+                                if (h != null) line.append(String.format(Locale.US, " headroom %.2f", h))
                             }
                         }
                         batteryTenths()?.let { line.append(String.format(Locale.US, " | battery %.1f C", it / 10.0)) }
@@ -89,6 +91,24 @@ class ClockLogComponent(
         }
     }
 
+    // A call that finds no temperature samples starts another round of sensor reads in the system's thermal service.
+    internal class HeadroomReader {
+        private var unanswered = 0
+        private var askedAt = 0L
+
+        fun ask(now: Long, headroom: () -> Float): Float? {
+            if (unanswered >= 2 && now - askedAt < HEADROOM_RETRY_MS) return null
+            askedAt = now
+            val answer = headroom()
+            if (answer.isNaN()) {
+                unanswered++
+                return null
+            }
+            unanswered = 0
+            return answer
+        }
+    }
+
     private fun batteryTenths(): Int? =
         app().registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }
@@ -96,6 +116,7 @@ class ClockLogComponent(
     companion object {
         private const val TAG = "SessionService"
         private const val PERIOD_MS = 2000L
+        internal const val HEADROOM_RETRY_MS = 10 * 60 * 1000L
         private const val MAX_BYTES = 4L shl 20
 
         private fun gpuSources(): List<String> {
