@@ -145,6 +145,42 @@ def state_default():
         return None
 
 
+def game_choices():
+    try:
+        with open(os.path.join(os.path.dirname(STATE), "games.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    version = data.get("version")
+    games = data.get("games")
+    if isinstance(version, bool) or version != 1 or not isinstance(games, dict):
+        return {}
+    choices = {}
+    for appid, choice in games.items():
+        if not isinstance(appid, str) or not re.fullmatch(r"[1-9][0-9]*", appid) or int(appid) > 0xFFFFFFFF:
+            continue
+        if choice is None:
+            choices[appid] = None
+        elif (isinstance(choice, dict) and isinstance(choice.get("valve"), bool) and
+              isinstance(choice.get("dir"), str) and choice["dir"]):
+            choices[appid] = (choice["valve"], choice["dir"])
+    return choices
+
+
+def game_tool(choice, available):
+    valve, directory = choice
+    for name, (folder, _) in available.items():
+        if name == directory or (isinstance(folder, str) and os.path.basename(folder.rstrip(os.sep)) == directory):
+            return name
+    if valve:
+        for name, sources in compat().get("OWN_TOOLS", ()):
+            if directory in sources and name in available:
+                return name
+    return None
+
+
 BIONIC = "DroidDeck-Bionic"
 
 
@@ -175,7 +211,19 @@ def newest_of(kind, available):
 
 def choose_tool(appid, current, available):
     c = compat()
-    for key, why in ((appid, "Steam's choice for this title"), ("0", "Steam's default")):
+    games = game_choices()
+    if str(appid) in games:
+        choice = games[str(appid)]
+        if choice is None:
+            keys = (("0", "Steam's default"),)
+        else:
+            name = game_tool(choice, available)
+            if name:
+                return name, "the per-game Proton"
+            keys = ((appid, "Steam's choice for this title"), ("0", "Steam's default"))
+    else:
+        keys = ((appid, "Steam's choice for this title"), ("0", "Steam's default"))
+    for key, why in keys:
         name = current.get(key)
         if name in available:
             return name, why

@@ -1,4 +1,5 @@
 import contextlib
+import json
 import os
 from pathlib import Path
 import runpy
@@ -590,6 +591,43 @@ class ProtonRunTest(Temp):
         self.assertEqual(RUN["choose_tool"]("70", current, available), ("droiddeck-proton-arm64", "Steam's default"))
         self.assertEqual(RUN["choose_tool"]("70", {"0": "GE-Proton"}, available), ("droiddeck-proton-arm64", "the default ARM64 Proton"))
         self.assertEqual(RUN["choose_tool"]("70", {}, {}), (None, None))
+
+    def test_a_games_json_pick_overrides_the_stale_config_vdf_mapping(self):
+        self.own_tool("Experimental-GE-Proton11-20-aarch64", "GE-Proton11-20")
+        available = RUN["tools"](str(self.root))
+        current = {"0": "droiddeck-proton-arm64", "2601426752": "droiddeck-proton-11-arm64"}
+        games = self.tmp / "games.json"
+        games.write_text(json.dumps({
+            "version": 1,
+            "games": {"2601426752": {"valve": False, "dir": "Experimental-GE-Proton11-20-aarch64"}},
+        }))
+        self.assertEqual(RUN["choose_tool"]("2601426752", current, available)[0], "GE-Proton11-20")
+        games.write_text(json.dumps({
+            "version": 1,
+            "games": {"2601426752": {"valve": False, "dir": "GE-Proton11-20"}},
+        }))
+        self.assertEqual(RUN["choose_tool"]("2601426752", current, available)[0], "GE-Proton11-20")
+
+    def test_a_games_json_follow_default_ignores_the_stale_config_vdf_pick(self):
+        available = RUN["tools"](str(self.root))
+        current = {"0": "droiddeck-proton-arm64", "2601426752": "droiddeck-proton-11-arm64"}
+        (self.tmp / "games.json").write_text(json.dumps({
+            "version": 1,
+            "games": {"2601426752": None},
+        }))
+        self.assertEqual(RUN["choose_tool"]("2601426752", current, available),
+                         ("droiddeck-proton-arm64", "Steam's default"))
+
+    def test_missing_or_malformed_games_json_falls_back_to_config_vdf(self):
+        available = RUN["tools"](str(self.root))
+        current = {"0": "droiddeck-proton-arm64", "2601426752": "droiddeck-proton-11-arm64"}
+        games = self.tmp / "games.json"
+        self.assertEqual(RUN["choose_tool"]("2601426752", current, available)[0], "droiddeck-proton-11-arm64")
+        for text in ("{", '{"version": 1, "games": []}',
+                     '{"version": 2, "games": {"2601426752": null}}',
+                     '{"version": 1, "games": {"2601426752": {"valve": "no", "dir": "x"}}}'):
+            games.write_text(text)
+            self.assertEqual(RUN["choose_tool"]("2601426752", current, available)[0], "droiddeck-proton-11-arm64")
 
     def test_a_removed_droiddeck_proton_build_is_replaced_by_the_newest_one(self):
         for version in ("11-12.2", "11-12.3"):
