@@ -1765,7 +1765,7 @@ class NativeHookHandoffTest(unittest.TestCase):
             raise RuntimeError("workers that may still run: %s" % failed)
 
     def run_parent(self, *argv, handoff="target", hook=True, reports=True, pressure=None, as_shell=False, terminal=False,
-                   delay=0, extra_env=None, parent_name=None):
+                   delay=0, extra_env=None, parent_name=None, program=None):
         name = "dd-handoff-test-%d-%s-%s-%d" % (os.getpid(), self.id().rsplit(".", 1)[-1], handoff, hook)
         self.runs = getattr(self, "runs", 0) + 1  # subtests run the fixture again under the same test id
         if self.runs > 1:
@@ -1783,7 +1783,7 @@ class NativeHookHandoffTest(unittest.TestCase):
             # a dynamic program a child execs runs through binfmt_misc, whose qemu-user takes its sysroot from here
             hook_env["QEMU_LD_PREFIX"] = self.prefix[self.prefix.index("-L") + 1]
         env = {k: v for k, v in os.environ.items() if k not in hook_env}
-        prefix, parent = list(self.prefix or []), str(self.parent)
+        prefix, parent = list(self.prefix or []), str(program or self.parent)
         if as_shell or parent_name:
             # the hook tells a shell's or a launcher's child by its parent's name (qemu-user takes the program's)
             shell = Path(self.tmp.name) / ("shell-%s" % self.id().rsplit(".", 1)[-1]) / (parent_name or "bash")
