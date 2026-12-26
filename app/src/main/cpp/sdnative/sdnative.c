@@ -3,6 +3,7 @@
 #include <fts.h>
 #include <jni.h>
 #include <limits.h>
+#include <malloc.h>
 #include <linux/futex.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -22,6 +23,17 @@ Java_com_droiddeck_launcher_input_FakeInputWriter_nativeWake(JNIEnv *env, jclass
     (void)clazz;
     uint8_t *base = (*env)->GetDirectBufferAddress(env, buffer);
     if (base) syscall(SYS_futex, base + offset, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_droiddeck_launcher_core_FreedMemory_nativePurge(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+#ifdef M_PURGE
+    return mallopt(M_PURGE, 0) == 1;
+#else
+    return JNI_FALSE;
+#endif
 }
 
 JNIEXPORT jint JNICALL
