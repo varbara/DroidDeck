@@ -441,14 +441,19 @@ static uintptr_t pending_img;
 static int t2_fd_tags[1024];
 enum { PERIOD = 8333333 };
 static int64_t now = 1000000000LL, pending_ns, last_ns, close_presents;
+/* At or above 0 the display reports a picture this many refreshes after the refresh it was asked for, as a panel does;
+ * below 0 it reports one picture a refresh, whenever it was asked for. */
+static int timed = -1;
 int test_clock(clockid_t id, struct timespec *t) {
     *t = (struct timespec){now / 1000000000LL, now % 1000000000LL};
     return 0;
 }
-static struct { void *ctx; void (*fn)(void *, void *); } completions[64];
+static struct { void *ctx; void (*fn)(void *, void *); int64_t due; } completions[64];
 static int ncompletions;
 void display_buffer(uintptr_t img, int t2_fd) { pending_img = img; pending_t2_fd = t2_fd; }
-void display_complete(void *ctx, void (*fn)(void *, void *)) { completions[ncompletions].ctx = ctx; completions[ncompletions++].fn = fn; }
+void display_complete(void *ctx, void (*fn)(void *, void *)) {
+    completions[ncompletions].ctx = ctx; completions[ncompletions].due = -1; completions[ncompletions++].fn = fn;
+}
 void display_time(int64_t ns) { pending_ns = ns; }
 static void drain_completions_now(void) {
     while (ncompletions) {
@@ -459,6 +464,8 @@ static void drain_completions_now(void) {
     }
 }
 void display_apply(void) {
+    if (ncompletions && completions[ncompletions - 1].due < 0)
+        completions[ncompletions - 1].due = pending_ns + PERIOD / 2 + (timed > 0 ? timed : 0) * (int64_t)PERIOD;
     if (pending_img >= T2_IMG && pending_img < IMAGES) {
         assert(last_use[pending_img] <= completed);   /* a finished picture */
         shown[nshown++] = tags[pending_img];
@@ -477,11 +484,13 @@ void display_apply(void) {
 static void refresh(void) {
     now += PERIOD;
     sc_layer_frame_timeline(now + 2 * PERIOD, now + PERIOD, PERIOD);
-    if (!ncompletions) return;
-    void *ctx = completions[0].ctx;
-    void (*fn)(void *, void *) = completions[0].fn;
-    memmove(completions, completions + 1, sizeof(completions[0]) * (size_t)--ncompletions);
-    fn(ctx, NULL);
+    while (ncompletions && (timed < 0 || completions[0].due <= now)) {
+        void *ctx = completions[0].ctx;
+        void (*fn)(void *, void *) = completions[0].fn;
+        memmove(completions, completions + 1, sizeof(completions[0]) * (size_t)--ncompletions);
+        fn(ctx, NULL);
+        if (timed < 0) break;
+    }
 }
 
 /* ---------- the engine: the order and the limit of lsfg_npu_host.cpp ---------- */

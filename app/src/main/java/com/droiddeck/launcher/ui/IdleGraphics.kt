@@ -3,18 +3,20 @@ package com.droiddeck.launcher.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 
 /** Longer than the ten seconds Android's renderer keeps an unused surface at the least. */
@@ -29,11 +31,17 @@ private const val FRAMES = 110
  */
 @Composable
 internal fun ReleaseIdleGraphics(idle: Boolean) {
-    val lifecycle = LocalLifecycleOwner.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var started by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, _ -> started = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     var frame by remember { mutableIntStateOf(0) }
-    LaunchedEffect(idle, lifecycle) {
+    LaunchedEffect(idle, started, lifecycle) {
         frame = 0
-        if (idle) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        if (idle && started) {
             delay(SETTLE_MS)
             for (i in 1..FRAMES) withFrameNanos { frame = i }
             frame = 0
