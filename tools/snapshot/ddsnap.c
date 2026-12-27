@@ -1878,6 +1878,14 @@ static void dump_memory(struct snap_proc *p, int data) {
   p->nruns = nruns;
 }
 
+// The session preload keeps the TCP addresses of a game's connection to Steam in the unix socket's abstract
+// name (preload/steamipc.c).
+static int steam_named(const struct snap_obj *o) {
+  static const char magic[] = "\0ddsteam";
+  return o->namelen >= (int)sizeof(magic) && o->namelen <= (int)sizeof(((struct sockaddr_un *)0)->sun_path) &&
+         !memcmp(o->name, magic, sizeof(magic));
+}
+
 // Pairs the unix sockets inside the set. sock_diag is closed to apps, so each socket whose peer may be in
 // the set sends a token and the socket that receives it is the peer. Every queue was drained first.
 // TCP connections pair by address: each end's own address is the other's peer.
@@ -1932,7 +1940,8 @@ static void pair_sockets(void) {
       if (getpeername(sock_dups[i], (struct sockaddr *)&a, &al) != 0) continue;
       int internal = 0;
       for (int j = 0; j < set.nobjs; j++)
-        if (objs[j].kind == OBJ_UNIX && objs[j].listening && objs[j].namelen == (int)(al - sizeof(sa_family_t)) &&
+        if (objs[j].kind == OBJ_UNIX && (objs[j].listening || steam_named(&objs[j])) &&
+            objs[j].namelen == (int)(al - sizeof(sa_family_t)) &&
             !memcmp(objs[j].name, a.sun_path, (size_t)objs[j].namelen))
           internal = 1;
       if (!internal) continue;
@@ -2923,6 +2932,14 @@ static int reconnectable(const struct snap_obj *o) {
   return 0;
 }
 
+static void keep_steam_name(int fd, const struct snap_obj *o) {
+  struct sockaddr_un a = {.sun_family = AF_UNIX};
+  if (!steam_named(o)) return;
+  memcpy(a.sun_path, o->name, (size_t)o->namelen);
+  if (bind(fd, (struct sockaddr *)&a, (socklen_t)(sizeof(sa_family_t) + (size_t)o->namelen)) != 0)
+    say("Steam connection %d lost its name: %s", o->id, strerror(errno));
+}
+
 static int reconnect(const struct snap_obj *o) {
   struct sockaddr_un a;
   memset(&a, 0, sizeof(a));
@@ -3041,6 +3058,8 @@ static void create_objects(void) {
           int sv[2];
           if (socketpair(AF_UNIX, o->sotype, 0, sv) == 0) {
             if (o->peer > i) {
+              keep_steam_name(sv[0], o);
+              keep_steam_name(sv[1], &objs[o->peer]);
               send_pending(sv[0], &objs[o->peer], data);
               send_pending(sv[1], o, data);
               place(sv[1], o->peer);
