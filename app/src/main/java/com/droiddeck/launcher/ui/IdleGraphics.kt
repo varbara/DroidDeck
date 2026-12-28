@@ -1,5 +1,8 @@
 package com.droiddeck.launcher.ui
 
+import android.content.pm.ActivityInfo
+import android.view.Window
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -31,7 +34,9 @@ private const val FRAMES = 110
  */
 @Composable
 internal fun ReleaseIdleGraphics(idle: Boolean) {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val owner = LocalLifecycleOwner.current
+    val lifecycle = owner.lifecycle
+    val window = LocalContext.current.findActivity()?.window
     var started by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, _ -> started = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
@@ -45,7 +50,18 @@ internal fun ReleaseIdleGraphics(idle: Boolean) {
             delay(SETTLE_MS)
             for (i in 1..FRAMES) withFrameNanos { frame = i }
             frame = 0
+            window?.let { dropSpareBuffers(it) }
         }
     }
     Canvas(Modifier.size(1.dp)) { if (frame > 0) drawRect(Color(0f, 0f, 0f, if (frame % 2 == 0) 0.004f else 0.008f)) }
+}
+
+/** The renderer starts over with one full-screen buffer after a color mode change, where it held up to four. */
+private suspend fun dropSpareBuffers(window: Window) {
+    window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
+    try {
+        delay(300)
+    } finally {
+        window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
+    }
 }
