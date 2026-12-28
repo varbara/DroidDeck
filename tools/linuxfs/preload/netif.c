@@ -1276,6 +1276,7 @@ __attribute__((visibility("hidden"))) int dd_nl_getsockopt(int fd, int level, in
                                                           int (*real)(int, int, int, void *, socklen_t *),
                                                           int *rc);
 __attribute__((visibility("hidden"))) void dd_nl_received(struct msghdr *msg);
+__attribute__((visibility("hidden"))) void dd_nl_received_fd(int fd);
 __attribute__((visibility("hidden"))) int dd_nl_recvmsg(int fd, struct msghdr *msg, int flags,
                                                         ssize_t (*real)(int, struct msghdr *, int),
                                                         ssize_t *rc);
@@ -1668,6 +1669,10 @@ int dd_nl_getsockopt(int fd, int level, int option, void *value, socklen_t *len,
         *rc = 0;
     }
     return 1;
+}
+
+void dd_nl_received_fd(int fd) {
+    nl_discover(fd);
 }
 
 void dd_nl_received(struct msghdr *msg) {
