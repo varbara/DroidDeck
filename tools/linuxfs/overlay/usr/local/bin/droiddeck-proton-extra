@@ -10,6 +10,11 @@ import urllib.error
 import urllib.request
 
 RELEASES = "https://api.github.com/repos/%s/releases"
+PROJECT = "Droid-Deck/"
+BACKUP_FILES = (os.environ.get("DD_BACKUP_FILES") or
+                "https://gitlab.com/api/v4/projects/droiddeck%2F{repo}/packages/generic/release-files/").split()
+BACKUP_RELEASES = (os.environ.get("DD_BACKUP_RELEASES") or
+                   "https://gitlab.com/droiddeck/DroidDeck-CI/-/raw/main/releases/{repo}/").split()
 SOURCES = {
     "ge": ("GloriousEggroll/proton-ge-custom", re.compile(r"aarch64\.tar\.(gz|xz)$")),
     "cachyos": ("CachyOS/proton-cachyos", re.compile(r"arm64\.tar\.(gz|xz)$")),
@@ -25,7 +30,34 @@ def log(*args):
     print("droiddeck-proton-extra:", *args, flush=True)
 
 
+def backups(url):
+    """The backups' copies of one of the project's own files or release lookups."""
+    api, web = "https://api.github.com/repos/" + PROJECT, "https://github.com/" + PROJECT
+    if url.startswith(web) and "/releases/download/" in url:
+        repo, _, path = url[len(web):].partition("/releases/download/")
+        return [base.replace("{repo}", repo) + path for base in BACKUP_FILES]
+    if url.startswith(api):
+        repo, _, rest = url[len(api):].partition("/releases")
+        if rest.startswith("/tags/"):
+            path = rest[1:] + ".json"
+        else:
+            page = re.search(r"[?&]page=(\d+)", rest)
+            path = "none.json" if page and int(page.group(1)) > 1 else "all.json"
+        return [base.replace("{repo}", repo) + path for base in BACKUP_RELEASES]
+    return []
+
+
 def fetch_json(url):
+    failure = None
+    for source in [url] + backups(url):
+        try:
+            return read_json(source)
+        except (OSError, ValueError) as error:
+            failure = failure or error
+    raise failure
+
+
+def read_json(url):
     req = urllib.request.Request(url, headers={
         "User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=60) as r:
@@ -60,12 +92,17 @@ def release_asset(source, tag):
 
 def download(url, path):
     log("downloading %s" % os.path.basename(path))
-    rc = subprocess.call([
-        "curl", "-fL", "--retry", "5", "--retry-delay", "3", "--retry-connrefused",
-        "-C", "-", "-A", USER_AGENT, "-o", path, url])
-    if rc != 0:
-        raise SystemExit("droiddeck-proton-extra: download failed (curl %d)" % rc)
-    log("downloaded %.0f MB" % (os.path.getsize(path) / 1048576.0))
+    rc = 0
+    for source in [url] + backups(url):
+        if source != url:
+            log("source %s" % source.split("/")[2])
+        rc = subprocess.call([
+            "curl", "-fL", "--retry", "5", "--retry-delay", "3", "--retry-connrefused",
+            "-C", "-", "-A", USER_AGENT, "-o", path, source])
+        if rc == 0:
+            log("downloaded %.0f MB" % (os.path.getsize(path) / 1048576.0))
+            return
+    raise SystemExit("droiddeck-proton-extra: download failed (curl %d)" % rc)
 
 
 def verify(path, sums_url):

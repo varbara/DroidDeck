@@ -36,6 +36,7 @@ import com.droiddeck.launcher.core.CpuCores
 import com.droiddeck.launcher.core.DeviceReport
 import com.droiddeck.launcher.core.HostEnvironment
 import com.droiddeck.launcher.core.DeviceSupport
+import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.SessionLogCapture
 import com.droiddeck.launcher.core.NetworkReport
 import com.droiddeck.launcher.core.SessionPart
@@ -1407,6 +1408,10 @@ class SessionService : Service() {
             }
         }
         FexCatalog.cached(this)?.let { guest.addAll(FexCatalog.environment(it)) }
+        DownloadSource.backups().let { all ->
+            guest.add("DD_BACKUP_FILES=" + all.joinToString(" ") { it.files })
+            guest.add("DD_BACKUP_RELEASES=" + all.joinToString(" ") { it.releases })
+        }
         if (SessionState.mode == MODE_STEAM) {
             guest.add("DD_GAMESCOPE_STRETCH_16X9=" + (if (SessionPrefs.stretch16x9(this)) "1" else "0"))
         }
