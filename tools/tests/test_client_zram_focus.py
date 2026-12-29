@@ -99,6 +99,7 @@ dd_memory_read() { _dd_available=$((available * 1024)) _dd_mem_total=$((7168 * 1
 dd_zram_trim() { echo "trim:$NOW"; _dd_trimmed=$((64 * 1024)); }
 dd_zram_usage() { _dd_swap=$((64 * 1024)) _dd_anon=0; }
 dd_session_others() { :; }
+dd_end_desktop_services() { :; }
 step() { :; }
 kill() { echo "back:$NOW"; }
 game=1 focus=0 available=1500 target=1600

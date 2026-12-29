@@ -1496,10 +1496,21 @@ case $mode in
           esac
           return 1
         }
+        # D-Bus starts these again at the next request (a file picker, an app reading the desktop's settings).
+        dd_end_desktop_services() {
+          [ "${DD_DESKTOP:-}" != 1 ] || return 0
+          # The desktop on a second screen uses them as well.
+          ! pgrep -f '/droiddeck-desktop( |$)' > /dev/null || return 0
+          pkill -f '^/usr/libexec/(xdg-desktop-portal(-gtk)?|xdg-permission-store|at-spi-bus-launcher|at-spi2-registryd)( |$)' || :
+        }
         dd_memory_tick() {
+          local _had_game=${_dd_game:-0}
           if [ $((SECONDS - _dd_scan_at)) -ge 5 ]; then
             _dd_scan_at=$SECONDS
             dd_zram_scan
+            if [ "$_dd_game" = 1 ] && [ "$_had_game" = 0 ]; then
+              dd_end_desktop_services
+            fi
             _dd_focus=1
             if [ "$_dd_game" = 1 ]; then
               dd_game_focused && _dd_focus=0 || _dd_focus=$?

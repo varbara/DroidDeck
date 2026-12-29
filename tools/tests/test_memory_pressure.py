@@ -51,6 +51,19 @@ class MemoryPressureTest(unittest.TestCase):
                        for total in (3584, 7168, 15360))
         self.assertEqual(['640', '896', '1280'], self.run_policy(body))
 
+    def test_desktop_services_are_ended_outside_a_desktop_session_only(self):
+        body = """
+pkill() { [[ /usr/libexec/xdg-desktop-portal =~ $2 ]] && [[ /usr/libexec/xdg-desktop-portal-gtk =~ $2 ]] &&
+  [[ '/usr/libexec/at-spi2-registryd --use-gnome-session' =~ $2 ]] && ! [[ /usr/libexec/xdg-desktop-portal-kde =~ $2 ]] &&
+  echo ended; }
+pgrep() { [ "$second_screen" = 1 ] && [[ '/bin/bash /usr/local/bin/droiddeck-desktop' =~ $2 ]] && echo 1; }
+second_screen=0
+dd_end_desktop_services
+second_screen=1; dd_end_desktop_services
+second_screen=0; DD_DESKTOP=1; dd_end_desktop_services
+"""
+        self.assertEqual(['ended'], self.run_policy(body, 'dd_end_desktop_services'))
+
     def test_the_target_grows_with_how_fast_memory_is_falling(self):
         body = (self.sample(available=3000) + 'dd_memory_read; echo $_dd_rate $((_dd_target / 1024))\n' +
                 self.sample(available=2800) + 'NOW=1; dd_memory_read; echo $((_dd_rate / 1024)) $((_dd_target / 1024))\n' +
