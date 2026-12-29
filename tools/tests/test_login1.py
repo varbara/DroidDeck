@@ -239,6 +239,7 @@ class SleepHandshakeTest(unittest.TestCase):
 class FakeAgentCase(unittest.TestCase):
     ARGS = []
     setUp = SleepHandshakeTest.setUp
+    launch = SleepHandshakeTest.launch
     tearDown = SleepHandshakeTest.tearDown
     wait_for = SleepHandshakeTest.wait_for
     call = SleepHandshakeTest.call
