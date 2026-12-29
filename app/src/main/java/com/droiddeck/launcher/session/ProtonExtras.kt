@@ -394,8 +394,18 @@ object ProtonExtras {
         }
     }
 
+    internal fun noBuild(context: Context, tool: Tool, answered: Boolean, failure: String?): String = when {
+        answered -> context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        failure != null && RATE_LIMITED.containsMatchIn(failure) -> context.getString(R.string.turnip_rate_limited)
+        else -> context.getString(R.string.user_apps_github_unreachable, tool.name)
+    }
+
+    private val RATE_LIMITED = Regex("HTTP (403|429)\\b")
+
     private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
-        val asset = releases(tool)?.let { pickAsset(tool, it) } ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        var answered = false
+        val asset = releases(tool).also { answered = it != null }?.let { pickAsset(tool, it) }
+            ?: return noBuild(context, tool, answered, Downloader.lastFailure())
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         removeSuperseded(downloads, tool, archive)
@@ -415,9 +425,10 @@ object ProtonExtras {
         cleanRemoved(toolsDir(context), cancelled)
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
 
-        val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
+        var answered = false
+        val asset = releases(tool, cancelled).also { answered = it != null }?.let { pickAsset(tool, it) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
-        if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        if (asset == null) return noBuild(context, tool, answered, Downloader.lastFailure())
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         removeSuperseded(downloads, tool, archive)
