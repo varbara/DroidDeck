@@ -1890,6 +1890,13 @@ static int steam_named(const struct snap_obj *o) {
 // the set sends a token and the socket that receives it is the peer. Every queue was drained first.
 // TCP connections pair by address: each end's own address is the other's peer.
 static void pair_sockets(void) {
+  struct drained_message {
+    int receiver;
+    size_t len;
+    struct drained_message *next;
+    unsigned char bytes[];
+  };
+  struct drained_message *drained = NULL, **tail = &drained;
   for (int i = 0; i < set.nobjs; i++) {
     struct snap_obj *o = &objs[i];
     if (o->kind != OBJ_SOCKET || o->peer >= 0 || !o->peer_namelen || sock_dups[i] < 0) continue;
@@ -1928,6 +1935,15 @@ static void pair_sockets(void) {
         obj_append(o, &len, sizeof(len));
       }
       obj_append(o, buf, (size_t)n);
+      struct drained_message *q = malloc(sizeof(*q) + (size_t)n);
+      if (q) {
+        q->receiver = i;
+        q->len = (size_t)n;
+        q->next = NULL;
+        memcpy(q->bytes, buf, (size_t)n);
+        *tail = q;
+        tail = &q->next;
+      }
     }
   }
   for (int i = 0; i < set.nobjs; i++) {
@@ -1959,6 +1975,22 @@ static void pair_sockets(void) {
         break;
       }
     }
+  }
+  while (drained) {
+    struct drained_message *q = drained;
+    drained = q->next;
+    int peer = objs[q->receiver].peer;
+    if (peer >= 0 && sock_dups[peer] >= 0) {
+      unsigned char *at = q->bytes;
+      size_t left = q->len;
+      while (left) {
+        ssize_t sent = send(sock_dups[peer], at, left, MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (sent <= 0) break;
+        at += sent;
+        left -= (size_t)sent;
+      }
+    }
+    free(q);
   }
   for (int i = 0; i < set.nobjs; i++) {
     if (objs[i].kind == OBJ_UNIX && !objs[i].listening && objs[i].peer < 0 && objs[i].external == 0) objs[i].external = 3;
