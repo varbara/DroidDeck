@@ -15,6 +15,7 @@ BACKUP_FILES = (os.environ.get("DD_BACKUP_FILES") or
                 "https://gitlab.com/api/v4/projects/droiddeck%2F{repo}/packages/generic/release-files/").split()
 BACKUP_RELEASES = (os.environ.get("DD_BACKUP_RELEASES") or
                    "https://gitlab.com/droiddeck/DroidDeck-CI/-/raw/main/releases/{repo}/").split()
+BACKUPS_FIRST = os.environ.get("DD_BACKUPS_FIRST", "1") == "1"
 SOURCES = {
     "ge": ("GloriousEggroll/proton-ge-custom", re.compile(r"aarch64\.tar\.(gz|xz)$")),
     "cachyos": ("CachyOS/proton-cachyos", re.compile(r"arm64\.tar\.(gz|xz)$")),
@@ -24,6 +25,8 @@ SOURCES = {
 PRERELEASES = {"bionic"}
 USER_AGENT = "droiddeck-proton-extra"
 NEED_BYTES = 4 * 1024 * 1024 * 1024
+MIRRORS = ("https://gh-proxy.com/", "https://gh-proxy.org/",
+           "https://ghproxy.net/", "https://ghfast.top/")
 
 
 def log(*args):
@@ -31,7 +34,6 @@ def log(*args):
 
 
 def backups(url):
-    """The backups' copies of one of the project's own files or release lookups."""
     api, web = "https://api.github.com/repos/" + PROJECT, "https://github.com/" + PROJECT
     if url.startswith(web) and "/releases/download/" in url:
         repo, _, path = url[len(web):].partition("/releases/download/")
@@ -47,9 +49,13 @@ def backups(url):
     return []
 
 
+def with_backups(url):
+    return backups(url) + [url] if BACKUPS_FIRST else [url] + backups(url)
+
+
 def fetch_json(url):
     failure = None
-    for source in [url] + backups(url):
+    for source in with_backups(url):
         try:
             return read_json(source)
         except (OSError, ValueError) as error:
@@ -90,31 +96,79 @@ def release_asset(source, tag):
     raise SystemExit("droiddeck-proton-extra: %s has no ARM64 asset" % tag)
 
 
-def download(url, path):
+def sources(url):
+    """The tarball may come through a mirror; the release metadata it was picked from may not."""
+    own = with_backups(url)
+    if not url.startswith("https://github.com/") or os.environ.get("DD_DIRECT_DOWNLOADS"):
+        return own
+    return own + [mirror + url for mirror in MIRRORS]
+
+
+def measure(url, seconds=8):
+    """Bytes per second the source actually moves, from one ranged request."""
+    result = subprocess.run(
+        ["curl", "-fsL", "--connect-timeout", "8", "--max-time", str(seconds),
+         "-r", "0-1048575", "-o", os.devnull, "-w", "%{speed_download}", url],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        return float(result.stdout.decode("utf-8", "replace").strip() or 0)
+    except ValueError:
+        return 0.0
+
+
+def ranked(url, mirrors):
+    """A tarball this size is worth measuring for: the first source to answer is not the fastest."""
+    candidates = sources(url) if mirrors else with_backups(url)
+    if len(candidates) == 1 or not mirrors:
+        return candidates
+    rates = sorted(((measure(candidate), candidate) for candidate in candidates), reverse=True)
+    if BACKUPS_FIRST:
+        rates.sort(key=lambda entry: not (entry[0] and entry[1] in backups(url)))
+    elif any(rate and candidate == url for rate, candidate in rates):
+        rates.sort(key=lambda entry: entry[1] in backups(url))
+    log("source %s (%d KB/s)" % (rates[0][1].split("/")[2], rates[0][0] / 1024))
+    return [candidate for _, candidate in rates]
+
+
+def download(url, path, mirrors=False):
+    """Resumable, because this is hundreds of megabytes over a phone's connection. curl is used
+    rather than urllib so a retry continues rather than starting again, and a source that stops
+    moving hands its bytes to the next one."""
     log("downloading %s" % os.path.basename(path))
-    rc = 0
-    for source in [url] + backups(url):
-        if source != url:
-            log("source %s" % source.split("/")[2])
+    mirrored = False
+    for candidate in ranked(url, mirrors):
+        if candidate != url:
+            mirrored = True
+            log("source %s" % candidate.split("/")[2])
         rc = subprocess.call([
-            "curl", "-fL", "--retry", "5", "--retry-delay", "3", "--retry-connrefused",
-            "-C", "-", "-A", USER_AGENT, "-o", path, source])
+            "curl", "-fL", "--retry", "3", "--retry-delay", "3", "--retry-connrefused",
+            "--speed-limit", "65536", "--speed-time", "30",
+            "-C", "-", "-A", USER_AGENT, "-o", path, candidate])
         if rc == 0:
             log("downloaded %.0f MB" % (os.path.getsize(path) / 1048576.0))
-            return
-    raise SystemExit("droiddeck-proton-extra: download failed (curl %d)" % rc)
+            return mirrored
+    raise SystemExit("droiddeck-proton-extra: download failed on every source")
 
 
-def verify(path, sums_url):
+def verify(path, sums_url, required=False):
     if not sums_url:
         log("no checksum published; skipping verification")
         return
-    try:
-        req = urllib.request.Request(sums_url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            want = r.read().decode("utf-8", "replace").split()[0].lower()
-    except (urllib.error.URLError, IndexError, OSError) as e:
-        log("could not read the checksum (%s); skipping verification" % e)
+    want = failure = None
+    for source in with_backups(sums_url):
+        try:
+            req = urllib.request.Request(source, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                want = r.read().decode("utf-8", "replace").split()[0].lower()
+            break
+        except (IndexError, OSError) as e:
+            failure = failure or e
+    if want is None:
+        if required:
+            os.unlink(path)
+            raise SystemExit("droiddeck-proton-extra: could not read the checksum (%s); "
+                             "a mirrored download is not installed unchecked" % failure)
+        log("could not read the checksum (%s); skipping verification" % failure)
         return
     h = hashlib.sha512()
     with open(path, "rb") as f:
