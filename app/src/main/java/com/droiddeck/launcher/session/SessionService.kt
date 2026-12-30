@@ -490,6 +490,7 @@ class SessionService : Service() {
                 SessionState.steamClientArch = null
                 SessionState.gameZoom = 1.0f
                 SessionState.running = true
+                com.droiddeck.launcher.sync.Syncthing.notifySessionChanged()
                 // where the generation is taken: an older generation's startup thread can no longer clear a newer session's record
                 com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
                 ++sessionGen
@@ -1259,6 +1260,7 @@ class SessionService : Service() {
             GpuClockPin.stop(this)
             GameThreadHints.stop()
             runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
+            runCatching { com.droiddeck.launcher.sync.Syncthing.notifySessionChanged() }
             com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
             MemoryLog.stop()
             val ended = synchronized(SessionPaths) {
@@ -2892,6 +2894,7 @@ class SessionService : Service() {
         GpuClockPin.stop(this)
         GameThreadHints.stop()
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
+        runCatching { com.droiddeck.launcher.sync.Syncthing.notifySessionChanged() }
         suspendOperationPending = false
         freezePending = false
         SessionState.suspending = false
@@ -2984,6 +2987,7 @@ class SessionService : Service() {
         stopSession(0)
         GameThreadHints.stop()
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
+        runCatching { com.droiddeck.launcher.sync.Syncthing.notifySessionChanged() }
         if (screenReceiverRegistered) {
             unregisterReceiver(screenReceiver)
             screenReceiverRegistered = false
