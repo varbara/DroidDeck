@@ -5523,16 +5523,28 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private val bfiPictureReleases = mutableSetOf<() -> Unit>()
+
+    private fun releaseBfiPictureHolds() {
+        val pending = synchronized(bfiPictureReleases) {
+            bfiPictureReleases.toList().also { bfiPictureReleases.clear() }
+        }
+        pending.forEach { it() }
+    }
+
     /** PixelCopy reads the last queued buffer, which black frame insertion makes black every other refresh. */
     private fun withPictureFrame(copy: (done: () -> Unit) -> Unit) {
         if (!CompositorHost.holdPicture()) return copy {}
-        uiHandler.postDelayed({
-            var released = false
-            copy {
-                if (!released) CompositorHost.releasePicture()
-                released = true
-            }
-        }, BFI_PICTURE_SETTLE_MS)
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+        val release = {
+            if (released.compareAndSet(false, true)) CompositorHost.releasePicture()
+        }
+        synchronized(bfiPictureReleases) { bfiPictureReleases.add(release) }
+        val done = {
+            synchronized(bfiPictureReleases) { bfiPictureReleases.remove(release) }
+            release()
+        }
+        uiHandler.postDelayed({ copy(done) }, BFI_PICTURE_SETTLE_MS)
     }
 
     private fun tapSteamButton() {
@@ -6436,13 +6448,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun desktopMouseGrabAllowed(): Boolean =
         SessionState.mode == SessionService.MODE_DESKTOP && !penStream.inProximity && relativeMouseAttached() && !bottomOutputActive
 
+    private var desktopGrabKeyDown = false
+
     private fun tapDesktopGrabKey() {
         val now = android.os.SystemClock.uptimeMillis()
         if (now - desktopGrabTapAt < DESKTOP_GRAB_TAP_MS) return
         desktopGrabTapAt = now
         desktopGrabTaps++
+        desktopGrabKeyDown = true
         WaylandCompositor.nativeSendKey(KEY_RIGHTCTRL, 1)
-        uiHandler.postDelayed({ WaylandCompositor.nativeSendKey(KEY_RIGHTCTRL, 0) }, DESKTOP_GRAB_KEY_HOLD_MS)
+        uiHandler.postDelayed({
+            if (desktopGrabKeyDown) {
+                desktopGrabKeyDown = false
+                WaylandCompositor.nativeSendKey(KEY_RIGHTCTRL, 0)
+            }
+        }, DESKTOP_GRAB_KEY_HOLD_MS)
     }
 
     private fun grabDesktopMouse() {
@@ -8022,18 +8042,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         backQamInput.cancel()
         steamVrRecovery.close()
         sessionTextInput.stop()
-        uiHandler.removeCallbacks(steamTouchRetry)
-        uiHandler.removeCallbacks(cursorResync)
-        uiHandler.removeCallbacks(usbMouseFallback)
+        if (desktopGrabKeyDown) {
+            desktopGrabKeyDown = false
+            WaylandCompositor.nativeSendKey(KEY_RIGHTCTRL, 0)
+        }
+        releaseBfiPictureHolds()
+        uiHandler.removeCallbacksAndMessages(null)
         usbMouse.close()
         releaseEvdevMouse()
+        glassesScope.cancel()
         if (runtimeRemovalBlocked) { super.onDestroy(); return }
         watching = false
         releaseDrawerDirection()
         backTaps.cancel()
         if (::pip.isInitialized) pip.destroyed()
         closeSecondScreen(reset = false)
-        glassesScope.cancel()
         glassesScreen?.let { screen -> glassesScreen = null; runCatching { screen.dismiss() } }
         bottomInputControls?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         bottomInputControls = null
