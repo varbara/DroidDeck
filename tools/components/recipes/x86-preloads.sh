@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 . tools/linuxfs/debian-image.env
+if ! docker image inspect "$DEBIAN_IMAGE" >/dev/null 2>&1; then
+  FALLBACK_IMAGE="${DEBIAN_IMAGE/public.ecr.aws\/docker\//mirror.gcr.io/}"
+  if docker image inspect "$FALLBACK_IMAGE" >/dev/null 2>&1; then
+    DEBIAN_IMAGE="$FALLBACK_IMAGE"
+  fi
+fi
 docker run --rm --pull never --platform linux/amd64 -v "$PWD:/src" -w /src "$DEBIAN_IMAGE" bash -c '
   set -euo pipefail
   install_compilers() {

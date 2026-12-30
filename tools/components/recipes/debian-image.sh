@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 . tools/linuxfs/debian-image.env
+FALLBACK_IMAGE="${DEBIAN_IMAGE/public.ecr.aws\/docker\//mirror.gcr.io/}"
 for attempt in 1 2 3 4 5; do
   if docker pull --platform linux/amd64 "$DEBIAN_IMAGE"; then
+    exit 0
+  fi
+  if [ "$FALLBACK_IMAGE" != "$DEBIAN_IMAGE" ] && docker pull --platform linux/amd64 "$FALLBACK_IMAGE"; then
     exit 0
   fi
   [ "$attempt" -lt 5 ] || { echo "::error::could not pull pinned Debian image $DEBIAN_IMAGE after $attempt attempts"; exit 1; }
