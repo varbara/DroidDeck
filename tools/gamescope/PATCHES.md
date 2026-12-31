@@ -518,3 +518,17 @@ Only a forwarded, unchanged source buffer can carry its completed fence to
 the parent. Composited output, unsupported clients, older hosts, and X11
 continue through their existing paths. The host and producer do not need
 to upgrade simultaneously to retain the existing copy fallback.
+
+## 0166 steamcompmgr: a window nobody can see keeps no frames
+
+Wine puts a program's drawing window under a fully transparent 1x1 helper window while the program's own window shows
+something else, for example when a second Direct3D device is created on the same window. Xwayland handed the frame
+presented there to the compositor as the helper's picture. The helper never gets another picture, so that image never
+came back. With a second image on screen the driver then waited for one more to return, and destroying the swapchain
+never finished: a black screen.
+
+A window that is fully transparent and at most 1x1 now gets `_XWAYLAND_ALLOW_COMMITS` = 0, which only the window manager
+may set. Xwayland then copies such a frame and returns the image at once. Wine still reads the window's contents. The
+property goes away when the window grows, stops being transparent or moves into another window. X reports
+a window's return to the top level twice, once through each parent, so a window that is already tracked is not added
+again: with two records the property could stay set. `tools/gamescope/tests/invisible-window.cpp` checks the rule.
