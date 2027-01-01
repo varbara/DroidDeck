@@ -10,6 +10,7 @@ import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.storage.SteamStorage
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -23,6 +24,7 @@ object SteamCloudSync {
     private const val PRELAUNCH_TIMEOUT_MS = 4_000L
     private const val PRELAUNCH_MAX_WAIT_MS = 5_000L
     private const val PRELAUNCH_AWAIT_LOG_MS = 25L
+    private const val GSE_SAVES_REL = "AppData/Roaming/GSE Saves"
     private val INSTALL_DIR = Regex("\"installdir\"\\s+\"((?:\\\\.|[^\"\\\\])*)\"", RegexOption.IGNORE_CASE)
     private val launchSyncExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "steam-cloud-sync").apply { isDaemon = true }
@@ -131,11 +133,21 @@ object SteamCloudSync {
         if (appId <= 0) return SyncResult(ok = false, error = "invalid app id")
         val paths = resolve(context, appId, installDirOverride, compatDirOverride)
             ?: return SyncResult(ok = false, error = "no installed manifest")
+        val steamRoot = File(paths.steamRoot)
+        val compatDir = File(paths.compatDir)
         return runCatching {
+            if (direction == "up" || direction == "both") {
+                nosteamCompatDir(compatDir)?.let { mirrorUserProfileSaves(it, compatDir) }
+                mirrorGseAndUserdata(steamRoot, compatDir, appId)
+            }
             val answer: JSONObject = SteamEngine.cloudSync(
                 context, appId, direction, paths.steamRoot, paths.installDir, paths.compatDir,
             )
             if (answer.optBoolean("ok")) {
+                if (direction == "down" || direction == "both") {
+                    mirrorGseAndUserdata(steamRoot, compatDir, appId)
+                    nosteamCompatDir(compatDir)?.let { mirrorUserProfileSaves(compatDir, it) }
+                }
                 val res = SyncResult(
                     ok = true,
                     downloaded = answer.optInt("downloaded", 0),
@@ -157,10 +169,27 @@ object SteamCloudSync {
         }
     }
 
+    internal fun nosteamCompatDir(compatDir: File): File? {
+        if (compatDir.name.endsWith("-nosteam") || SteamStorage.isSharedPrefixName(compatDir.name)) return null
+        val nosteam = File("${compatDir.path}-nosteam")
+        return if (nosteam.isDirectory) nosteam else null
+    }
+
+    internal fun mirrorUserProfileSaves(srcCompat: File, dstCompat: File) {
+        runCatching {
+            val srcUser = File(srcCompat, "pfx/drive_c/users/steamuser")
+            val dstUser = File(dstCompat, "pfx/drive_c/users/steamuser")
+            copyNewerFiles(srcUser, dstUser) { _, rel ->
+                val path = rel.replace('\\', '/')
+                if (path == GSE_SAVES_REL || path.startsWith("$GSE_SAVES_REL/")) return@copyNewerFiles true
+                path.split('/').any { it == "Temp" || it == "Cache" }
+            }
+        }.onFailure { Log.w(TAG, "mirror profile ${srcCompat.path}: ${it.message ?: it.javaClass.simpleName}") }
+    }
+
     internal fun mirrorGseAndUserdata(steamRoot: File, compatDir: File, appId: Int) {
         runCatching {
             if (appId <= 0) return
-            val gseRemote = File(compatDir, "pfx/drive_c/users/steamuser/AppData/Roaming/GSE Saves/$appId/remote")
             val userdata = File(steamRoot, "userdata")
             val accounts = userdata.listFiles().orEmpty().filter {
                 it.isDirectory && it.name != "0" && it.name != "anonymous" && it.name.all { c -> c.isDigit() }
@@ -168,18 +197,27 @@ object SteamCloudSync {
             if (accounts.isEmpty()) return
             val account = accounts.maxByOrNull { it.lastModified() } ?: return
             val remote = File(account, "$appId/remote")
-            copyNewerFiles(gseRemote, remote)
-            copyNewerFiles(remote, gseRemote)
+            val compatDirs = listOfNotNull(compatDir, nosteamCompatDir(compatDir))
+            for (dir in compatDirs) {
+                val gseRemote = File(dir, "pfx/drive_c/users/steamuser/$GSE_SAVES_REL/$appId/remote")
+                copyNewerFiles(gseRemote, remote)
+                copyNewerFiles(remote, gseRemote)
+            }
         }.onFailure { Log.w(TAG, "mirror $appId: ${it.message ?: it.javaClass.simpleName}") }
     }
 
-    private fun copyNewerFiles(srcDir: File, dstDir: File) {
+    private fun copyNewerFiles(srcDir: File, dstDir: File, skip: (File, String) -> Boolean = { _, _ -> false }) {
         if (!srcDir.isDirectory) return
+        if (Files.isSymbolicLink(srcDir.toPath())) return
         runCatching {
-            srcDir.walkTopDown().forEach { src ->
+            srcDir.walkTopDown().onEnter { dir ->
+                !Files.isSymbolicLink(dir.toPath()) && !skip(dir, dir.relativeTo(srcDir).path)
+            }.forEach { src ->
                 runCatching {
-                    if (!src.isFile) return@runCatching
-                    val dst = File(dstDir, src.relativeTo(srcDir).path)
+                    if (!src.isFile || Files.isSymbolicLink(src.toPath())) return@runCatching
+                    val rel = src.relativeTo(srcDir).path
+                    if (skip(src, rel)) return@runCatching
+                    val dst = File(dstDir, rel)
                     if (!dst.exists() || src.lastModified() > dst.lastModified()) {
                         dst.parentFile?.mkdirs()
                         src.copyTo(dst, overwrite = true)

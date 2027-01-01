@@ -87,6 +87,76 @@ class SteamCloudSyncTest {
     }
 
     @Test
+    fun nosteamCompatDirOnlyAppliesToPerGamePrefixWithNosteamSibling() {
+        val root = File(context.cacheDir, "cloud-nosteam-test").apply { deleteRecursively(); mkdirs() }
+        val compat = File(root, "413150")
+        val nosteam = File(root, "413150-nosteam")
+        compat.mkdirs()
+        assertEquals(null, SteamCloudSync.nosteamCompatDir(compat))
+
+        nosteam.mkdirs()
+        assertEquals(nosteam, SteamCloudSync.nosteamCompatDir(compat))
+        assertEquals(null, SteamCloudSync.nosteamCompatDir(nosteam))
+        assertEquals(null, SteamCloudSync.nosteamCompatDir(File(root, "shared-Proton")))
+    }
+
+    @Test
+    fun mirrorGseAndUserdataAlsoMirrorsNosteamPrefix() {
+        val root = File(context.cacheDir, "cloud-nosteam-mirror").apply { deleteRecursively(); mkdirs() }
+        val steamRoot = File(root, "steam")
+        val compatDir = File(root, "compat")
+        val nosteamDir = File(root, "compat-nosteam")
+        val userRemote = File(steamRoot, "userdata/123456/$appId/remote").apply { mkdirs() }
+        val compatGse = File(compatDir, "pfx/drive_c/users/steamuser/AppData/Roaming/GSE Saves/$appId/remote").apply { mkdirs() }
+        val nosteamGse = File(nosteamDir, "pfx/drive_c/users/steamuser/AppData/Roaming/GSE Saves/$appId/remote").apply { mkdirs() }
+
+        File(userRemote, "cloud.sav").apply { writeText("cloud-new"); setLastModified(2_000) }
+        File(nosteamGse, "cloud.sav").apply { writeText("nosteam-old"); setLastModified(1_000) }
+        File(nosteamGse, "local.sav").apply { writeText("nosteam-new"); setLastModified(2_000) }
+
+        SteamCloudSync.mirrorGseAndUserdata(steamRoot, compatDir, appId)
+
+        assertEquals("cloud-new", File(nosteamGse, "cloud.sav").readText())
+        assertEquals("cloud-new", File(compatGse, "cloud.sav").readText())
+        assertEquals("nosteam-new", File(userRemote, "local.sav").readText())
+    }
+
+    @Test
+    fun mirrorUserProfileSavesCopiesNewerSavesButSkipsGseTempCacheAndSymlinks() {
+        val root = File(context.cacheDir, "cloud-profile-mirror").apply { deleteRecursively(); mkdirs() }
+        val srcCompat = File(root, "compat-nosteam")
+        val dstCompat = File(root, "compat")
+        val srcUser = File(srcCompat, "pfx/drive_c/users/steamuser").apply { mkdirs() }
+        val dstUser = File(dstCompat, "pfx/drive_c/users/steamuser").apply { mkdirs() }
+
+        val docs = File(srcUser, "Documents/MyGame").apply { mkdirs() }
+        val save = File(docs, "slot.sav").apply { writeText("new"); setLastModified(5_000) }
+        File(dstUser, "Documents/MyGame/slot.sav").apply { writeText("old"); setLastModified(1_000) }
+        val older = File(srcUser, "Documents/MyGame/older.sav").apply { writeText("older"); setLastModified(1_000) }
+        File(dstUser, "Documents/MyGame/older.sav").apply { writeText("newer"); setLastModified(9_000) }
+        val gse = File(srcUser, "AppData/Roaming/GSE Saves/$appId/remote/gse.sav").apply { parentFile.mkdirs(); writeText("gse") }
+        val temp = File(srcUser, "AppData/Local/Temp/t.tmp").apply { parentFile.mkdirs(); writeText("temp") }
+        val cache = File(srcUser, "AppData/Local/Cache/c.dat").apply { parentFile.mkdirs(); writeText("cache") }
+        val link = File(srcUser, "Documents/MyGame/link.sav").toPath()
+        java.nio.file.Files.createSymbolicLink(link, save.toPath())
+
+        SteamCloudSync.mirrorUserProfileSaves(srcCompat, dstCompat)
+
+        assertEquals("new", File(dstUser, "Documents/MyGame/slot.sav").readText())
+        assertEquals(save.lastModified(), File(dstUser, "Documents/MyGame/slot.sav").lastModified())
+        assertEquals("newer", File(dstUser, "Documents/MyGame/older.sav").readText())
+        assertEquals(9_000L, File(dstUser, "Documents/MyGame/older.sav").lastModified())
+        assertEquals(1_000L, older.lastModified())
+        assertFalse(File(dstUser, "AppData/Roaming/GSE Saves/$appId/remote/gse.sav").exists())
+        assertFalse(File(dstUser, "AppData/Local/Temp/t.tmp").exists())
+        assertFalse(File(dstUser, "AppData/Local/Cache/c.dat").exists())
+        assertFalse(File(dstUser, "Documents/MyGame/link.sav").exists())
+        assertEquals("gse", gse.readText())
+        assertEquals("temp", temp.readText())
+        assertEquals("cache", cache.readText())
+    }
+
+    @Test
     fun awaitingWithNoPendingPrelaunchSyncReturnsImmediately() {
         assertFalse(SteamCloudSync.awaitPreLaunchSync(4_000L))
         assertFalse(SteamCloudSync.awaitPreLaunchSync())
