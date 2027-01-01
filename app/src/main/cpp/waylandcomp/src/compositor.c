@@ -1679,11 +1679,19 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         s->toplevel_committed = 1;
         send_toplevel_configure(s);
     }
-    struct surface_state *st = calloc(1, sizeof(*st));
+    // Only a new buffer or a held commit can require state beyond this call.
+    struct surface_state *st = (s->pending_buffer || s->waiting) ? calloc(1, sizeof(*st)) : NULL;
     if (!st) {
         struct surface_state now;
         surface_state_take(s, &now);
+        if (s->waiting) {
+            surface_wait_stop(s);
+            surface_state_merge(s->waiting, &now);
+            s->waiting = NULL;
+        }
+        const int attaches = now.attach;
         surface_state_apply(s, &now);
+        if (attaches && g_unwaited == s) g_unwaited = NULL;
         return;
     }
     surface_state_take(s, st);
@@ -1695,11 +1703,15 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
     }
     int unwaited;
     const int fd = state_unfinished_fd(s, st, &unwaited);
-    if (!was_waiting) s->waiting_since_ns = now_ns();
-    const int64_t left_ms = COMMIT_WAIT_LIMIT_MS - (now_ns() - s->waiting_since_ns) / 1000000;
-    if (fd >= 0 && left_ms > 0 && surface_wait_start(s, fd, (int)left_ms) == 0) {
-        s->waiting = st;
-        return;
+    int64_t left_ms = COMMIT_WAIT_LIMIT_MS;
+    if (fd >= 0) {
+        const int64_t now = now_ns();
+        if (was_waiting) left_ms -= (now - s->waiting_since_ns) / 1000000;
+        else s->waiting_since_ns = now;
+        if (left_ms > 0 && surface_wait_start(s, fd, (int)left_ms) == 0) {
+            s->waiting = st;
+            return;
+        }
     }
     const int attaches = st->attach;
     if (was_waiting) {

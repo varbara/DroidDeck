@@ -108,7 +108,8 @@ static void dispatch(int timers_expire) {
 }
 
 static int64_t clock_ns;
-static int64_t now_ns(void) { return clock_ns; }
+static int clock_reads;
+static int64_t now_ns(void) { clock_reads++; return clock_ns; }
 static struct { unsigned replaced; } g_pace;
 static struct { unsigned commit_waits, commit_wait_limits; int64_t commit_wait_ns, commit_wait_max_ns; } g_perf;
 static int logged;
@@ -147,6 +148,14 @@ STATE_STRUCT
 static int applies, applied_attach, applied_frames, applied_opaque, applied_damage;
 static struct wl_resource *applied_buffer;
 static void surface_state_apply(struct surface *s, struct surface_state *st);
+
+static int fail_state_alloc, state_allocations;
+static void *test_calloc(size_t n, size_t sz) {
+    state_allocations++;
+    if (fail_state_alloc) { fail_state_alloc = 0; return NULL; }
+    return calloc(n, sz);
+}
+#define calloc(n, sz) test_calloc((n), (sz))
 
 FUNCTIONS
 
@@ -254,6 +263,19 @@ int main(void) {
     clock_ns += 500000000;
     attach(&b2); commit();
     CHECK(applies == 9 && applied_buffer == &b2 && g_perf.commit_wait_limits == 2 && !surf.waiting, "commits past the deadline are applied at once");
+
+    state_allocations = clock_reads = 0;
+    commit();
+    CHECK(!state_allocations && !clock_reads, "state-only commit needs no allocation or wait timer");
+    attach(&b1); commit();
+    CHECK(!clock_reads, "ready buffers need no wait timer");
+    attach(NULL); commit();
+    CHECK(applied_attach && !applied_buffer, "empty attach applies");
+    state_allocations = 0;
+    g_unwaited = &surf;
+    surf.pending_attach = 1; surf.pending_buffer = NULL; commit();
+    CHECK(!g_unwaited && applied_attach && !applied_buffer, "empty attach still clears an unwaited buffer");
+    CHECK(!state_allocations && !clock_reads, "empty attaches need no allocation or wait timer");
     puts("PASS");
     return 0;
 }
