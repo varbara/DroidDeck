@@ -312,6 +312,22 @@ check "" "" " 413150"
         self.assertEqual('7000010|7000010|7000012 7000013 7000014 7000015 7000016 7000017 7000018 7000019',
                          self.scan_with_focus(tasks, self.focus((5, 413150, 7000018))))
 
+    def test_zram_usage_ignores_dead_processes_and_falls_back_to_resident_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            for pid, status in {
+                101: 'Name: VmSwap: 999999 kB\nVmRSS:\t4096 kB\nRssAnon: 1024 kB\nVmSwap: 512 kB\n',
+                102: 'VmRSS: 2048 kB\nVmSwap:\t1536 kB\n',
+                103: 'VmRSS: 1024 kB\nRssAnon: 0 kB\nVmSwap: 8192bad kB\n',
+                104: 'VmRSS: 512 kB\nRssAnon: -1 kB\nVmSwap: 0 kB\n',
+            }.items():
+                (proc / str(pid)).mkdir()
+                (proc / str(pid) / 'status').write_text(status)
+            source = function_source('dd_zram_usage').replace('/proc/$_p/status', tmp + '/$_p/status')
+            result = run_bash(source + '\nset -u\ndd_zram_usage 101 102 103 104 105\necho "$_dd_rss|$_dd_anon|$_dd_swap"')
+        self.assertEqual((0, ''), (result.returncode, result.stderr))
+        self.assertEqual(['5 processes, resident 7 MB, in zram 2 MB', '7680|3584|2048'], result.stdout.splitlines())
+
     def test_the_client_is_trimmed_largest_first(self):
         source = function_source('dd_largest_first')
         with tempfile.TemporaryDirectory() as tmp:
@@ -343,6 +359,22 @@ check "" "" " 413150"
         self.assertEqual(0, real_result.returncode, real_result.stderr)
         self.assertEqual('', real_result.stderr)
         self.assertEqual('102 101|512', real_result.stdout.strip())
+
+    def test_zram_usage_ignores_dead_processes_and_falls_back_to_resident_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            for pid, status in {
+                101: 'Name: VmSwap: 999999 kB\nVmRSS:\t4096 kB\nRssAnon: 1024 kB\nVmSwap: 512 kB\n',
+                102: 'VmRSS: 2048 kB\nVmSwap:\t1536 kB\n',
+                103: 'VmRSS: 1024 kB\nRssAnon: 0 kB\nVmSwap: 8192bad kB\n',
+                104: 'VmRSS: 512 kB\nRssAnon: -1 kB\nVmSwap: 0 kB\n',
+            }.items():
+                (proc / str(pid)).mkdir()
+                (proc / str(pid) / 'status').write_text(status)
+            source = function_source('dd_zram_usage').replace('/proc/$_p/status', tmp + '/$_p/status')
+            result = run_bash(source + '\nset -u\ndd_zram_usage 101 102 103 104 105\necho "$_dd_rss|$_dd_anon|$_dd_swap"')
+        self.assertEqual((0, ''), (result.returncode, result.stderr))
+        self.assertEqual(['5 processes, resident 7 MB, in zram 2 MB', '7680|3584|2048'], result.stdout.splitlines())
 
     @staticmethod
     def write_cmd(root, pid, args):
